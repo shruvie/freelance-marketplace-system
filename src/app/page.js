@@ -1,16 +1,65 @@
+'use client';
+
+import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
+import { motion } from "framer-motion";
+import FindProjects from "./freelancer/find-projects/page";
+import { api } from "@/lib/api";
 
 export default function Home() {
+  const [isAuthenticated, setIsAuthenticated] = useState(null);
+  const router = useRouter();
+
+  useEffect(() => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    if (token) {
+      setIsAuthenticated(true);
+      api.auth.me().then(userData => {
+        if (userData?.role?.toLowerCase() === 'client') {
+          router.replace('/client/dashboard');
+        } else {
+          router.replace('/freelancer/find-projects');
+        }
+      }).catch(() => {
+        router.replace('/freelancer/find-projects');
+      });
+    } else {
+      setIsAuthenticated(false);
+    }
+  }, [router]);
+
+  // If user is logged in, render the Find Projects section directly by default
+  if (isAuthenticated === true) {
+    return (
+      <div className="min-h-screen bg-white">
+        <div className="max-w-[1400px] mx-auto px-6 py-7">
+          <FindProjects />
+        </div>
+      </div>
+    );
+  }
+
+  // During initial auth check, prevent flash of marketing home page
+  if (isAuthenticated === null) {
+    return <div className="min-h-screen bg-white" />;
+  }
+
+  // Guest view (not logged in)
   return (
     <div className="bg-white text-black font-sans">
 
       {/* Hero Section */}
       <main className="px-8 py-16 max-w-7xl mx-auto">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-wider text-gray-600 mb-4">Your Source for Elite Talent.</p>
-            <h1 className="text-5xl font-extrabold leading-tight mb-6">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, ease: "easeOut" }}
+          >
+            <p className="text-sm font-medium uppercase tracking-wider text-gray-600 mb-4">Your Source for Elite Talent.</p>
+            <h1 className="text-5xl font-medium leading-tight mb-6">
               Unlock the Future of Work: Hire Top Talent
             </h1>
             <p className="text-gray-600 mb-8 max-w-md">
@@ -24,91 +73,111 @@ export default function Home() {
                 Explore Projects
               </Link>
             </div>
+          </motion.div>
 
-
-          </div>
-
-          <div className="relative">
-            <div className="absolute -top-12 left-10 w-16 h-16 bg-black rounded-full flex items-center justify-center z-20">
-              <div className="w-6 h-6 bg-emerald-500 rounded-sm"></div>
-            </div>
-
-            <div className="bg-gray-100 rounded-2xl p-8 mb-4 ml-24 h-48 relative overflow-hidden">
-              <div className="absolute inset-0 bg-gradient-to-br from-gray-200 to-gray-100 opacity-50"></div>
-              <div className="relative z-10">
-                <h2 className="text-4xl font-bold mb-2">500+</h2>
-                <p className="text-sm text-gray-600 font-medium">Verified AI Experts Ready to Elevate Your Projects</p>
-              </div>
-              <div className="absolute bottom-6 left-8 right-8 h-2 bg-gray-300 rounded-full overflow-hidden"></div>
-            </div>
-
-            <div className="bg-black text-white rounded-2xl p-8 relative overflow-hidden h-48">
-              <p className="text-xs text-gray-400 mb-2 uppercase tracking-wider">Get the AI Expertise You Need, On Demand</p>
-              <h3 className="text-xl font-bold w-1/2">Find Top AI Freelancers and Smart Agents.</h3>
-
-              <div className="absolute right-8 bottom-0 flex items-end gap-2">
-                <div className="w-8 h-12 bg-emerald-600"></div>
-                <div className="w-8 h-20 bg-emerald-500"></div>
-                <div className="w-8 h-28 bg-emerald-400"></div>
-              </div>
-            </div>
-          </div>
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.1, ease: "easeOut" }}
+            className="relative flex items-center justify-center"
+          >
+            <Image
+              src="/home/hero.webp"
+              alt="Elite AI Talent and Smart Agents"
+              width={1024}
+              height={938}
+              priority
+              className="w-full h-auto max-w-[380px] lg:max-w-[420px] object-contain drop-shadow-md rounded-2xl"
+            />
+          </motion.div>
         </div>
 
         {/* Lower Section */}
-        <div className="mt-24 bg-black text-white rounded-3xl p-12">
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, margin: "-40px" }}
+          transition={{ duration: 0.5, ease: "easeOut" }}
+          className="mt-24 bg-black text-white rounded-3xl p-12"
+        >
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
             <div className="flex flex-col justify-center">
-              <h2 className="text-4xl font-bold mb-6">Unlock the Power of AI: Find Talent & Agents</h2>
+              <h2 className="text-4xl font-medium mb-6">Unlock the Power of AI: Find Talent & Agents</h2>
               <p className="text-gray-400 mb-8 max-w-sm text-sm">
                 Ready to Unlock the Full Potential of Artificial Intelligence? Find Top AI Experts and Deploy Intelligent Autonomous Agents.
               </p>
-              <button className="bg-emerald-400 text-black px-6 py-3 rounded-full text-sm font-semibold w-max flex items-center gap-2 hover:bg-emerald-300">
+              <Link href="/projects" className="bg-emerald-400 text-black px-6 py-3 rounded-full text-sm font-medium w-max flex items-center gap-2 hover:bg-emerald-300">
                 Learn more <span className="bg-black text-white rounded-full w-5 h-5 flex items-center justify-center text-xs">→</span>
-              </button>
+              </Link>
             </div>
             <div className="grid grid-cols-2 gap-4">
               {/* Card 1 */}
-              <div className="bg-zinc-900 rounded-2xl p-6">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.35, delay: 0.05, ease: "easeOut" }}
+                className="bg-zinc-900 rounded-2xl p-6"
+              >
                 <div className="w-10 h-10 bg-emerald-400 rounded-full flex items-center justify-center mb-4">
                   <svg className="w-5 h-5 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                   </svg>
                 </div>
-                <h4 className="font-bold text-sm mb-2">Connect with top AI influencers</h4>
+                <h4 className="font-medium text-sm mb-2">Connect with top AI influencers</h4>
                 <p className="text-xs text-gray-400">Our platform connects you with a diverse pool of highly skilled AI freelancers from around the globe.</p>
-              </div>
+              </motion.div>
               {/* Card 2 */}
-              <div className="bg-zinc-900 rounded-2xl p-6">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.35, delay: 0.1, ease: "easeOut" }}
+                className="bg-zinc-900 rounded-2xl p-6"
+              >
                 <div className="w-10 h-10 bg-emerald-400 rounded-full flex items-center justify-center mb-4">
                   <svg className="w-5 h-5 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
                   </svg>
                 </div>
-                <h4 className="font-bold text-sm mb-2">AI Automation Marketplace</h4>
+                <h4 className="font-medium text-sm mb-2">AI Automation Marketplace</h4>
                 <p className="text-xs text-gray-400">Offering software solutions that use AI to automate repetitive tasks across various business functions.</p>
-              </div>
+              </motion.div>
               {/* Card 3 */}
-              <div className="bg-zinc-900 rounded-2xl p-6">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.35, delay: 0.15, ease: "easeOut" }}
+                className="bg-zinc-900 rounded-2xl p-6"
+              >
                 <div className="w-10 h-10 bg-emerald-400 rounded-full flex items-center justify-center mb-4">
                   <svg className="w-5 h-5 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
                   </svg>
                 </div>
-                <h4 className="font-bold text-sm mb-2">Trusted by top</h4>
-              </div>
+                <h4 className="font-medium text-sm mb-2">Trusted AI Talent</h4>
+                <p className="text-xs text-gray-400">Every engineer and autonomous agent is vetted for production reliability and security.</p>
+              </motion.div>
               {/* Card 4 */}
-              <div className="bg-zinc-900 rounded-2xl p-6">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                transition={{ duration: 0.35, delay: 0.2, ease: "easeOut" }}
+                className="bg-zinc-900 rounded-2xl p-6"
+              >
                 <div className="w-10 h-10 bg-emerald-400 rounded-full flex items-center justify-center mb-4">
                   <svg className="w-5 h-5 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
                   </svg>
                 </div>
-                <h4 className="font-bold text-sm mb-2">Collaborate with top</h4>
-              </div>
+                <h4 className="font-medium text-sm mb-2">Collaborate Seamlessly</h4>
+                <p className="text-xs text-gray-400">Integrated milestone tracking, instant proposal reviews, and secured escrow payments.</p>
+              </motion.div>
             </div>
           </div>
-        </div>
+        </motion.div>
       </main>
     </div>
   );

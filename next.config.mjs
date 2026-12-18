@@ -15,9 +15,18 @@ const nextConfig = {
         headers: [
           {
             key: 'Cross-Origin-Opener-Policy',
-            value: 'same-origin-allow-popups',
+            value: 'unsafe-none',
           },
         ],
+      },
+    ];
+  },
+  async rewrites() {
+    const backendUrl = process.env.BACKEND_PROXY_URL || 'https://freelance-marketplace-backend-1.onrender.com/api';
+    return [
+      {
+        source: '/api-proxy/:path*',
+        destination: `${backendUrl}/:path*`,
       },
     ];
   },

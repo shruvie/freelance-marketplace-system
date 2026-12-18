@@ -1,1 +1,7 @@
-export default function Page() { return (<main className='p-8'><h1>client/messages</h1></main>); }
+'use client';
+
+import MessagesPage from '@/app/freelancer/messages/page';
+
+export default function ClientMessagesPage() {
+  return <MessagesPage />;
+}

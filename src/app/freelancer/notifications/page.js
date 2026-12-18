@@ -1,1 +1,248 @@
-export default function Page() { return (<main className='p-8'><h1>freelancer/notifications</h1></main>); }
+'use client';
+
+import { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { 
+  Bell, 
+  CheckCircle2, 
+  DollarSign, 
+  Mail, 
+  ShieldCheck, 
+  Star, 
+  Clock, 
+  Check, 
+  Briefcase, 
+  Loader2,
+  Trash2
+} from 'lucide-react';
+import { api } from '@/lib/api';
+import Link from 'next/link';
+import toast from 'react-hot-toast';
+
+export default function NotificationsPage() {
+  const [notifications, setNotifications] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState('all'); // 'all' | 'unread'
+  const [user, setUser] = useState(null);
+
+  const loadNotifications = async () => {
+    setLoading(true);
+    try {
+      const me = await api.auth.me().catch(() => null);
+      setUser(me);
+      const data = await api.notifications.getAll(me?.id);
+      setNotifications(data || []);
+    } catch (err) {
+      console.error("Failed to fetch notifications:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadNotifications();
+  }, []);
+
+  const handleMarkAsRead = async (id) => {
+    try {
+      await api.notifications.markAsRead(id);
+      setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
+      toast.success("Notification marked as read");
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleMarkAllAsRead = async () => {
+    const unread = notifications.filter(n => !n.isRead);
+    await Promise.all(unread.map(n => api.notifications.markAsRead(n.id).catch(() => null)));
+    setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+    toast.success("All notifications marked as read");
+  };
+
+  const filteredNotifications = notifications.filter(n => {
+    if (filter === 'unread') return !n.isRead;
+    return true;
+  });
+
+  const unreadCount = notifications.filter(n => !n.isRead).length;
+
+  const getNotificationIcon = (type) => {
+    switch (type) {
+      case 'proposal_accepted':
+        return <CheckCircle2 className="w-5 h-5 text-emerald-600" />;
+      case 'new_invitation':
+        return <Mail className="w-5 h-5 text-blue-600" />;
+      case 'payment_received':
+        return <DollarSign className="w-5 h-5 text-emerald-600" />;
+      case 'milestone_submitted':
+        return <Clock className="w-5 h-5 text-amber-600" />;
+      case 'security_alert':
+        return <ShieldCheck className="w-5 h-5 text-purple-600" />;
+      case 'review_received':
+        return <Star className="w-5 h-5 text-yellow-500 fill-current" />;
+      default:
+        return <Bell className="w-5 h-5 text-gray-600" />;
+    }
+  };
+
+  const getNotificationBadgeColor = (type) => {
+    switch (type) {
+      case 'proposal_accepted':
+      case 'payment_received':
+        return 'bg-emerald-50 text-emerald-700';
+      case 'new_invitation':
+        return 'bg-blue-50 text-blue-700';
+      case 'milestone_submitted':
+        return 'bg-amber-50 text-amber-700';
+      case 'security_alert':
+        return 'bg-purple-50 text-purple-700';
+      case 'review_received':
+        return 'bg-yellow-50 text-yellow-800';
+      default:
+        return 'bg-gray-100 text-gray-700';
+    }
+  };
+
+  const formatTime = (isoString) => {
+    if (!isoString) return 'Recent';
+    const date = new Date(isoString);
+    const now = new Date();
+    const diffHours = Math.round((now - date) / (1000 * 60 * 60));
+    if (diffHours < 1) return 'Just now';
+    if (diffHours === 1) return '1 hour ago';
+    if (diffHours < 24) return `${diffHours} hours ago`;
+    const diffDays = Math.round(diffHours / 24);
+    if (diffDays === 1) return 'Yesterday';
+    return `${diffDays} days ago`;
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto py-8 space-y-6">
+      
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-3">
+            <h1 className="text-3xl font-medium text-gray-900 tracking-tight">Notifications</h1>
+            {unreadCount > 0 && (
+              <span className="px-2.5 py-0.5 bg-emerald-600 text-white text-xs font-medium rounded-full">
+                {unreadCount} new
+              </span>
+            )}
+          </div>
+          <p className="text-sm text-gray-500 font-medium mt-1">
+            Real-time updates regarding your proposals, client invites, and escrow payments
+          </p>
+        </div>
+
+        {unreadCount > 0 && (
+          <button
+            onClick={handleMarkAllAsRead}
+            className="px-4 py-2 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-medium transition-colors flex items-center gap-1.5 self-start sm:self-auto"
+          >
+            <Check className="w-3.5 h-3.5" /> Mark all as read
+          </button>
+        )}
+      </div>
+
+      {/* Filter Tabs */}
+      <div className="flex items-center gap-2 border-b border-gray-100 pb-3">
+        <button
+          onClick={() => setFilter('all')}
+          className={`px-4 py-1.5 rounded-full text-xs font-medium transition-all ${
+            filter === 'all'
+              ? 'bg-gray-900 text-white shadow-xs'
+              : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'
+          }`}
+        >
+          All ({notifications.length})
+        </button>
+        <button
+          onClick={() => setFilter('unread')}
+          className={`px-4 py-1.5 rounded-full text-xs font-medium transition-all ${
+            filter === 'unread'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'
+          }`}
+        >
+          Unread ({unreadCount})
+        </button>
+      </div>
+
+      {/* Notifications List */}
+      <div className="space-y-3">
+        {loading ? (
+          <div className="py-20 flex flex-col items-center justify-center space-y-3">
+            <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
+            <p className="text-sm font-medium text-gray-500">Fetching notifications from database...</p>
+          </div>
+        ) : filteredNotifications.length === 0 ? (
+          <div className="bg-white rounded-2xl p-12 text-center text-gray-500 border border-gray-100">
+            <Bell className="w-10 h-10 text-gray-300 mx-auto mb-3" />
+            <h3 className="text-base font-medium text-gray-900 mb-1">
+              {filter === 'unread' ? 'No unread notifications' : 'No notifications yet'}
+            </h3>
+            <p className="text-xs text-gray-400 font-medium">
+              You will be notified when clients review your proposals or send job invitations.
+            </p>
+          </div>
+        ) : (
+          filteredNotifications.map((n) => (
+            <motion.div
+              key={n.id}
+              initial={{ opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              className={`p-5 rounded-2xl border transition-all flex items-start gap-4 ${
+                n.isRead
+                  ? 'bg-white border-gray-100'
+                  : 'bg-emerald-50/20 border-emerald-100 shadow-xs'
+              }`}
+            >
+              {/* Icon Container */}
+              <div className="w-10 h-10 rounded-full bg-white border border-gray-100 shadow-xs flex items-center justify-center shrink-0 mt-0.5">
+                {getNotificationIcon(n.type)}
+              </div>
+
+              {/* Text Body */}
+              <div className="flex-1 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-1">
+                  <div className="flex items-center gap-2">
+                    <h3 className={`text-sm font-medium ${n.isRead ? 'text-gray-800' : 'text-gray-900'}`}>
+                      {n.title}
+                    </h3>
+                    {!n.isRead && (
+                      <span className="w-2 h-2 rounded-full bg-emerald-600 inline-block" />
+                    )}
+                  </div>
+                  <span className="text-xs text-gray-400 font-medium">
+                    {formatTime(n.createdAt)}
+                  </span>
+                </div>
+
+                <p className="text-xs text-gray-600 leading-relaxed font-medium">
+                  {n.content}
+                </p>
+
+                <div className="flex items-center justify-between mt-3 pt-2">
+                  <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${getNotificationBadgeColor(n.type)}`}>
+                    {n.type.replace('_', ' ').toUpperCase()}
+                  </span>
+
+                  {!n.isRead && (
+                    <button
+                      onClick={() => handleMarkAsRead(n.id)}
+                      className="text-xs font-medium text-emerald-600 hover:text-emerald-700 hover:underline"
+                    >
+                      Mark as read
+                    </button>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}

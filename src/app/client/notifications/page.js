@@ -1,1 +1,7 @@
-export default function Page() { return (<main className='p-8'><h1>client/notifications</h1></main>); }
+'use client';
+
+import NotificationsPage from '@/app/freelancer/notifications/page';
+
+export default function ClientNotifications() {
+  return <NotificationsPage />;
+}

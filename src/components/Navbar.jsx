@@ -1,24 +1,95 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Menu, User, Bell, MessageSquare, Star, LogOut, ChevronDown, Briefcase, FileText, Settings } from 'lucide-react';
+import { Search, User, Bell, MessageSquare, Star, LogOut, FileText, Settings, Briefcase } from 'lucide-react';
 import { api } from '@/lib/api';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
+import NotificationSidebar from './NotificationSidebar';
+import MessagingSidebar from './MessagingSidebar';
+import SavedSidebar from './SavedSidebar';
+import AiAirOrb from './AiAirOrb';
 
 export default function Navbar() {
   const [user, setUser] = useState(null);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Slide-over sidebar state: null | 'notifications' | 'messages' | 'saved'
+  const [activeSidebar, setActiveSidebar] = useState(null);
+  const [notifications, setNotifications] = useState([]);
+  const [loadingNotifs, setLoadingNotifs] = useState(false);
+  const [conversations, setConversations] = useState([]);
+  const [loadingMsgs, setLoadingMsgs] = useState(false);
+  const [initialChatPartner, setInitialChatPartner] = useState(null);
+
   const dropdownRef = useRef(null);
   const router = useRouter();
+  const pathname = usePathname();
+
+  const refreshCountsAndData = useCallback(async (currentUser) => {
+    if (!currentUser?.id) return;
+    setLoadingNotifs(true);
+    setLoadingMsgs(true);
+    try {
+      const [notifsData, convsData] = await Promise.all([
+        api.notifications.getAll(currentUser.id).catch(() => []),
+        api.messages.getConversations(currentUser.id).catch(() => []),
+      ]);
+      setNotifications(notifsData || []);
+      setConversations(convsData || []);
+    } finally {
+      setLoadingNotifs(false);
+      setLoadingMsgs(false);
+    }
+  }, []);
 
   useEffect(() => {
-    api.auth.me().then(data => {
-      setUser(data);
-    }).catch(() => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    if (!token) {
       setUser(null);
-    });
+      return;
+    }
+    api.auth
+      .me()
+      .then((data) => {
+        setUser(data);
+        refreshCountsAndData(data);
+      })
+      .catch(() => {
+        setUser(null);
+      });
+  }, [refreshCountsAndData, pathname]);
+
+  // Listen for custom global triggers (e.g. open chat with client, or saved count changed)
+  useEffect(() => {
+    const onOpenNotifs = () => setActiveSidebar('notifications');
+    const onOpenMessages = (e) => {
+      const d = e?.detail || {};
+      const raw = d.partner || d;
+      const pid = raw.partnerId || raw.id || d.partnerId;
+      if (pid) {
+        setInitialChatPartner({
+          partnerId: pid,
+          partnerName: raw.partnerName || raw.name || d.partnerName || 'User',
+          partnerRole: raw.partnerRole || raw.role || d.partnerRole || 'freelancer',
+          partnerTitle: raw.partnerTitle || raw.title || d.partnerTitle || '',
+          partnerAvatar: raw.partnerAvatar || raw.avatar || raw.imageUrl || d.partnerAvatar || null,
+        });
+      } else {
+        setInitialChatPartner(null);
+      }
+      setActiveSidebar('messages');
+    };
+    window.addEventListener('open-notifications-sidebar', onOpenNotifs);
+    window.addEventListener('open-messaging-sidebar', onOpenMessages);
+    window.addEventListener('open-messages-sidebar', onOpenMessages);
+    return () => {
+      window.removeEventListener('open-notifications-sidebar', onOpenNotifs);
+      window.removeEventListener('open-messaging-sidebar', onOpenMessages);
+      window.removeEventListener('open-messages-sidebar', onOpenMessages);
+    };
   }, []);
 
   useEffect(() => {
@@ -27,145 +98,348 @@ export default function Navbar() {
         setIsDropdownOpen(false);
       }
     }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
   const handleSignOut = () => {
     localStorage.removeItem('token');
     setUser(null);
     setIsDropdownOpen(false);
+    setActiveSidebar(null);
     router.push('/');
   };
 
-  const navLinks = user?.role?.toLowerCase() === 'client' 
-    ? [{ name: 'Find Freelancers', href: '/client/find-freelancers' }, { name: 'My Contracts', href: '/client/contracts' }]
-    : [{ name: 'Find Projects', href: '/freelancer/find-projects' }, { name: 'My Projects', href: '/freelancer/projects' }];
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    if (user?.role?.toLowerCase() === 'client') {
+      router.push(q ? `/client/find-freelancers?q=${encodeURIComponent(q)}` : '/client/find-freelancers');
+    } else {
+      router.push(q ? `/freelancer/find-projects?q=${encodeURIComponent(q)}` : '/freelancer/find-projects');
+    }
+  };
+
+  const toggleSidebar = (name) => {
+    setIsDropdownOpen(false);
+    setInitialChatPartner(null);
+    setActiveSidebar((prev) => {
+      const next = prev === name ? null : name;
+      if (next && user?.id) {
+        refreshCountsAndData(user);
+      }
+      return next;
+    });
+  };
+
+  const unreadNotifCount = notifications.filter((n) => !n.isRead).length;
+  const unreadMsgCount = conversations.reduce((acc, c) => acc + (c.unreadCount || 0), 0);
+  const displayName = user?.full_name || user?.name || 'User';
+  const isClient = user?.role?.toLowerCase() === 'client';
+  const isClientArea = Boolean(user && (isClient || pathname?.startsWith('/client')));
 
   return (
-    <motion.nav
-      initial={{ y: -100 }}
-      animate={{ y: 0 }}
-      className="sticky top-0 z-50 w-full bg-white border-b border-gray-100"
-    >
-      <div className="max-w-[1400px] mx-auto px-6 h-[80px] flex items-center justify-between">
-        
-        {/* Left: Logo */}
-        <div className="flex items-center gap-3">
-          <Link href="/">
-            <span className="font-semibold text-[22px] tracking-wide text-gray-900 cursor-pointer">
-              Freelance Marketplace
-            </span>
-          </Link>
-        </div>
-
-        {/* Middle: Links */}
-        <div className="hidden md:flex items-center gap-10">
-          {user && navLinks.map((item) => (
-            <Link
-              key={item.name}
-              href={item.href}
-              className="text-[15px] font-medium text-gray-700 hover:text-black transition-colors"
-            >
-              {item.name}
-            </Link>
-          ))}
-        </div>
-
-        {/* Right: Icons & Profile */}
-        <div className="flex items-center gap-5">
-          {user ? (
-            <div className="flex items-center gap-5">
-              
-              <button className="w-10 h-10 rounded-full border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50 transition-colors">
-                <MessageSquare className="w-[18px] h-[18px]" />
-              </button>
-              
-              <button className="w-10 h-10 rounded-full border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50 transition-colors">
-                <Bell className="w-[18px] h-[18px]" />
-              </button>
-              
-              <button className="w-10 h-10 rounded-full border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50 transition-colors">
-                <Star className="w-[18px] h-[18px]" />
-              </button>
-              
-              {/* Profile Dropdown */}
-              <div className="relative" ref={dropdownRef}>
-                <button 
-                  onClick={() => setIsDropdownOpen(!isDropdownOpen)}
-                  className="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center text-gray-600 border border-gray-200 hover:border-gray-300 transition-all overflow-hidden focus:outline-none"
-                >
-                  {user.profile?.profile_image ? (
-                    <img src={user.profile.profile_image} alt="Profile" className="w-full h-full object-cover" />
-                  ) : (
-                    <User className="w-5 h-5 text-gray-400" />
-                  )}
-                </button>
-
-                <AnimatePresence>
-                  {isDropdownOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                      transition={{ duration: 0.15 }}
-                      className="absolute right-0 mt-3 w-56 bg-white rounded-xl shadow-lg border border-gray-100 py-2"
-                    >
-                      <div className="px-4 py-2 border-b border-gray-50 mb-2">
-                        <p className="text-sm font-medium text-gray-900 truncate">
-                          {user.full_name || 'User'}
-                        </p>
-                        <p className="text-xs text-gray-500 truncate">{user.email}</p>
-                      </div>
-                      
-                      <Link href={`/${user.role?.toLowerCase() || 'freelancer'}/profile`}>
-                        <div onClick={() => setIsDropdownOpen(false)} className="flex items-center gap-3 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors">
-                          <User className="w-4 h-4 text-gray-400" />
-                          My Profile
-                        </div>
-                      </Link>
-                      
-                      <Link href={`/${user.role?.toLowerCase() || 'freelancer'}/contracts`}>
-                        <div onClick={() => setIsDropdownOpen(false)} className="flex items-center gap-3 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors">
-                          <FileText className="w-4 h-4 text-gray-400" />
-                          My Contracts
-                        </div>
-                      </Link>
-                      
-                      <Link href={`/${user.role?.toLowerCase() || 'freelancer'}/settings`}>
-                        <div onClick={() => setIsDropdownOpen(false)} className="flex items-center gap-3 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors">
-                          <Settings className="w-4 h-4 text-gray-400" />
-                          Settings
-                        </div>
-                      </Link>
-                      
-                      <div className="border-t border-gray-50 mt-2 pt-2">
-                        <div 
-                          onClick={handleSignOut} 
-                          className="flex items-center gap-3 px-4 py-2 text-sm text-red-600 hover:bg-red-50 cursor-pointer transition-colors"
-                        >
-                          <LogOut className="w-4 h-4 text-red-500" />
-                          Log Out
-                        </div>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-
+    <>
+      <nav className={`sticky top-0 z-50 w-full bg-white ${isClientArea ? 'lg:pl-[112px]' : ''}`}>
+        <div className="max-w-[1400px] mx-auto px-6 h-[76px] flex items-center justify-between gap-4">
+          {/* Left: Welcome Line for Client Area; empty spacer otherwise */}
+          {isClientArea ? (
+            <div className="min-w-0 flex flex-col justify-center">
+              <span className="text-[17px] sm:text-[19px] font-medium text-gray-900 tracking-tight truncate">
+                Welcome back, {displayName}
+              </span>
+              <p className="hidden xl:block text-[12px] text-gray-500 truncate mt-0.5">
+                Manage projects, review proposals, track contracts, and release milestone payments.
+              </p>
             </div>
           ) : (
-            <>
-              <Link href="/login" className="text-[15px] font-medium text-gray-700 hover:text-black">
-                Sign In
-              </Link>
-              <Link href="/register" className="px-5 py-2.5 bg-black text-white rounded-full text-[15px] font-medium hover:bg-gray-900 transition-colors">
-                Sign Up
-              </Link>
-            </>
+            <div />
           )}
+
+          {/* Right: Search Bar + Icons & Profile */}
+          <div className="flex items-center gap-3 ml-auto shrink-0">
+            {user ? (
+              <div className="flex items-center gap-3">
+                <form
+                  onSubmit={handleSearchSubmit}
+                  className="hidden md:flex items-center w-[200px] lg:w-[240px] mr-1 relative"
+                >
+                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={isClientArea ? 'Search talent...' : 'Search projects...'}
+                    className="w-full bg-[#F3F4F6] hover:bg-gray-200/70 focus:bg-white text-gray-800 placeholder-gray-400 text-xs font-medium rounded-full pl-9 pr-3.5 py-2 transition-all outline-none border border-transparent focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15"
+                  />
+                </form>
+
+                {!isClientArea && (
+                  <>
+
+                    {/* Ask AI Circular Air-Gradient Orb -> Opens Full View AI Page (always New Chat) */}
+                    <Link
+                      href="/ai"
+                      onClick={() => {
+                        setActiveSidebar(null);
+                        setIsDropdownOpen(false);
+                        window.dispatchEvent(new Event('ai-new-chat'));
+                      }}
+                      title="Ask AI"
+                      aria-label="Open full view AI assistant"
+                      className="inline-flex items-center justify-center rounded-full"
+                    >
+                      <motion.div
+                        whileHover={{ scale: 1.07 }}
+                        whileTap={{ scale: 0.93 }}
+                        className={`rounded-full transition-shadow ${
+                          pathname === '/ai'
+                            ? 'ring-2 ring-emerald-500 ring-offset-2'
+                            : 'hover:ring-2 hover:ring-emerald-400/50 hover:ring-offset-1'
+                        }`}
+                      >
+                        <AiAirOrb sizeClass="w-10 h-10" />
+                      </motion.div>
+                    </Link>
+
+                    {/* Messaging Button -> Opens Slide-Over Messaging Sidebar */}
+                    <motion.button
+                      whileHover={{ scale: 1.05 }}
+                      whileTap={{ scale: 0.93 }}
+                      onClick={() => toggleSidebar('messages')}
+                      className={`w-10 h-10 rounded-full flex items-center justify-center transition-all relative cursor-pointer ${
+                        activeSidebar === 'messages'
+                          ? 'bg-emerald-600 text-white border border-emerald-600 shadow-xs'
+                          : 'border border-gray-200 text-gray-600 hover:bg-gray-50 hover:border-gray-300'
+                      }`}
+                      title="Messages"
+                      aria-label="Open messaging sidebar"
+                    >
+                      <MessageSquare className="w-[18px] h-[18px]" />
+                      {unreadMsgCount > 0 && (
+                        <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-emerald-500 text-white text-[10px] font-medium rounded-full flex items-center justify-center ring-2 ring-white">
+                          {unreadMsgCount}
+                        </span>
+                      )}
+                    </motion.button>
+                  </>
+                )}
+
+                {/* Notifications Button -> Opens Slide-Over Notifications Sidebar */}
+                <motion.button
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.93 }}
+                  onClick={() => toggleSidebar('notifications')}
+                  className={`w-10 h-10 rounded-full flex items-center justify-center transition-all relative cursor-pointer ${
+                    activeSidebar === 'notifications'
+                      ? 'bg-emerald-600 text-white border border-emerald-600 shadow-xs'
+                      : 'border border-gray-200 text-gray-600 hover:bg-gray-50 hover:border-gray-300'
+                  }`}
+                  title="Notifications"
+                  aria-label="Open notifications sidebar"
+                >
+                  <Bell className="w-[18px] h-[18px]" />
+                  {unreadNotifCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-emerald-500 text-white text-[10px] font-medium rounded-full flex items-center justify-center ring-2 ring-white">
+                      {unreadNotifCount}
+                    </span>
+                  )}
+                </motion.button>
+
+                {!isClientArea && (
+                  /* Saved / Starred Button -> Opens Slide-Over Saved Sidebar */
+                  <motion.button
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.93 }}
+                    onClick={() => toggleSidebar('saved')}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center transition-all relative cursor-pointer ${
+                      activeSidebar === 'saved'
+                        ? 'bg-amber-500 text-white border border-amber-500 shadow-xs'
+                        : 'border border-gray-200 text-gray-600 hover:bg-gray-50 hover:border-gray-300'
+                    }`}
+                    title="Saved items"
+                    aria-label="Open saved items sidebar"
+                  >
+                    <Star className={`w-[18px] h-[18px] ${activeSidebar === 'saved' ? 'fill-current' : ''}`} />
+                  </motion.button>
+                )}
+
+                {/* Profile Dropdown */}
+                <div className="relative" ref={dropdownRef}>
+                  <motion.button
+                    whileHover={{ scale: 1.04 }}
+                    whileTap={{ scale: 0.94 }}
+                    onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                    className="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center text-gray-600 border border-gray-200 hover:border-emerald-400 transition-all overflow-hidden focus:outline-none cursor-pointer"
+                  >
+                    {user.profile?.profile_image ? (
+                      <img
+                        src={user.profile.profile_image}
+                        alt="Profile"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <User className="w-5 h-5 text-gray-400" />
+                    )}
+                  </motion.button>
+
+                  <AnimatePresence>
+                    {isDropdownOpen && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                        transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+                        className="absolute right-0 mt-3 w-56 bg-white rounded-2xl shadow-xl border border-gray-100 py-2 z-50 origin-top-right"
+                      >
+                        <div className="px-4 py-2.5 border-b border-gray-50 mb-1.5">
+                          <p className="text-sm font-medium text-gray-900 truncate">
+                            {displayName}
+                          </p>
+                          <p className="text-xs text-gray-400 truncate">{user.email}</p>
+                        </div>
+
+                        {user.role?.toLowerCase() === 'client' && (
+                          <Link href="/client/dashboard">
+                            <div
+                              onClick={() => setIsDropdownOpen(false)}
+                              className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
+                            >
+                              <Briefcase className="w-4 h-4 text-emerald-600" />
+                              Client Dashboard
+                            </div>
+                          </Link>
+                        )}
+
+                        <Link href={`/${user.role?.toLowerCase() || 'freelancer'}/profile`}>
+                          <div
+                            onClick={() => setIsDropdownOpen(false)}
+                            className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
+                          >
+                            <User className="w-4 h-4 text-gray-400" />
+                            My Profile
+                          </div>
+                        </Link>
+
+                        <Link
+                          href={
+                            user.role?.toLowerCase() === 'client'
+                              ? '/client/proposals'
+                              : '/freelancer/applications'
+                          }
+                        >
+                          <div
+                            onClick={() => setIsDropdownOpen(false)}
+                            className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
+                          >
+                            <Briefcase className="w-4 h-4 text-gray-400" />
+                            {user.role?.toLowerCase() === 'client'
+                              ? 'Proposals Received'
+                              : 'My Applications'}
+                          </div>
+                        </Link>
+
+                        <Link href={`/${user.role?.toLowerCase() || 'freelancer'}/contracts`}>
+                          <div
+                            onClick={() => setIsDropdownOpen(false)}
+                            className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
+                          >
+                            <FileText className="w-4 h-4 text-gray-400" />
+                            My Contracts
+                          </div>
+                        </Link>
+
+                        <Link href={`/${user.role?.toLowerCase() || 'freelancer'}/settings`}>
+                          <div
+                            onClick={() => setIsDropdownOpen(false)}
+                            className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
+                          >
+                            <Settings className="w-4 h-4 text-gray-400" />
+                            Settings
+                          </div>
+                        </Link>
+
+                        <div className="border-t border-gray-50 mt-1.5 pt-1.5">
+                          <div
+                            onClick={handleSignOut}
+                            className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 cursor-pointer transition-colors"
+                          >
+                            <LogOut className="w-4 h-4 text-red-500" />
+                            Log Out
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+            ) : (
+              <>
+                <Link
+                  href="/ai"
+                  onClick={() => window.dispatchEvent(new Event('ai-new-chat'))}
+                  title="Ask AI"
+                  aria-label="Open full view AI assistant"
+                  className="inline-flex items-center justify-center rounded-full"
+                >
+                  <motion.div
+                    whileHover={{ scale: 1.07 }}
+                    whileTap={{ scale: 0.93 }}
+                    className={`rounded-full transition-shadow ${
+                      pathname === '/ai'
+                        ? 'ring-2 ring-emerald-500 ring-offset-2'
+                        : 'hover:ring-2 hover:ring-emerald-400/50 hover:ring-offset-1'
+                    }`}
+                  >
+                    <AiAirOrb sizeClass="w-10 h-10" />
+                  </motion.div>
+                </Link>
+                <Link
+                  href="/login"
+                  className="text-[15px] font-medium text-gray-700 hover:text-black transition-colors"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  href="/register"
+                  className="px-5 py-2.5 bg-black text-white rounded-full text-[15px] font-medium hover:bg-gray-900 transition-colors"
+                >
+                  Sign Up
+                </Link>
+              </>
+            )}
+          </div>
         </div>
-      </div>
-    </motion.nav>
+      </nav>
+
+      {/* Slide-Over Sidebars triggered from Navbar */}
+      <NotificationSidebar
+        isOpen={activeSidebar === 'notifications'}
+        onClose={() => setActiveSidebar(null)}
+        user={user}
+        notifications={notifications}
+        loading={loadingNotifs}
+        onNotificationsChange={setNotifications}
+      />
+
+      <MessagingSidebar
+        isOpen={activeSidebar === 'messages'}
+        onClose={() => {
+          setActiveSidebar(null);
+          setInitialChatPartner(null);
+        }}
+        user={user}
+        conversations={conversations}
+        loading={loadingMsgs}
+        onConversationsChange={setConversations}
+        initialPartner={initialChatPartner}
+      />
+
+      <SavedSidebar
+        isOpen={activeSidebar === 'saved'}
+        onClose={() => setActiveSidebar(null)}
+        user={user}
+      />
+    </>
   );
 }

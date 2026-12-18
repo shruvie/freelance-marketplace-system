@@ -1,0 +1,1639 @@
+import { Pool } from 'pg';
+import fs from 'fs';
+import path from 'path';
+
+function readLocalGeminiKey() {
+  if (process.env.AI_API_KEY || process.env.GEMINI_API_KEY) {
+    return (process.env.AI_API_KEY || process.env.GEMINI_API_KEY).trim();
+  }
+  try {
+    const envPath = path.join(process.cwd(), '.env.local');
+    if (fs.existsSync(envPath)) {
+      const content = fs.readFileSync(envPath, 'utf8');
+      for (const line of content.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('GEMINI_API_KEY=') || trimmed.startsWith('AI_API_KEY=')) {
+          return trimmed.split('=', 2)[1].trim();
+        }
+      }
+    }
+  } catch (_) {}
+  return '';
+}
+
+let pool;
+
+export function getDbPool() {
+  if (!pool) {
+    const connectionString = process.env.DATABASE_URL || 'postgresql://neondb_owner:npg_MFBmQVidl2C9@ep-old-truth-b3tssw7g-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require';
+    pool = new Pool({
+      connectionString,
+      ssl: { rejectUnauthorized: false },
+      max: 10,
+      idleTimeoutMillis: 30000,
+    });
+  }
+  return pool;
+}
+
+function formatRelativePosted(isoOrDate) {
+  if (!isoOrDate) return 'Recently posted';
+  const date = new Date(isoOrDate);
+  if (isNaN(date.getTime())) return 'Recently posted';
+  const diffMs = Date.now() - date.getTime();
+  const diffMins = Math.max(0, Math.floor(diffMs / 60000));
+  if (diffMins < 1) return 'Posted just now';
+  if (diffMins < 60) return `Posted ${diffMins} minute${diffMins === 1 ? '' : 's'} ago`;
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) return `Posted ${diffHours} hour${diffHours === 1 ? '' : 's'} ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) return `Posted ${diffDays} day${diffDays === 1 ? '' : 's'} ago`;
+  return `Posted ${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+}
+
+function serializeProjectRow(row) {
+  let attachmentList = [];
+  if (row.attachments) {
+    try {
+      const parsed = JSON.parse(row.attachments);
+      if (Array.isArray(parsed)) {
+        attachmentList = parsed;
+      } else if (Array.isArray(parsed?.files)) {
+        attachmentList = parsed.files;
+      }
+    } catch (_) {
+      if (typeof row.attachments === 'string' && row.attachments.startsWith('http')) {
+        attachmentList = [row.attachments];
+      }
+    }
+  }
+
+  let skillList = [];
+  if (Array.isArray(row.skills)) {
+    skillList = row.skills.filter(Boolean);
+  } else if (typeof row.skills === 'string') {
+    skillList = row.skills.replace(/[{}"']/g, '').split(',').map(s => s.trim()).filter(Boolean);
+  }
+
+  const rawClientType = row.client_type || null;
+  const isIndividual =
+    (rawClientType && rawClientType.toLowerCase() === 'individual') ||
+    (!rawClientType && !row.client_company);
+  const isConfidential =
+    Boolean(row.is_company_confidential) || row.is_company_public === false;
+
+  // NEVER expose confidential or missing company names in public API payloads
+  const publicCompanyName =
+    !isIndividual && !isConfidential && row.client_company ? row.client_company : null;
+  const companyVisibility = isConfidential
+    ? 'confidential'
+    : publicCompanyName
+    ? 'public'
+    : 'individual';
+
+  const reviewCount = Number(row.client_review_count || 0);
+  const clientRating =
+    reviewCount > 0 && row.client_avg_rating != null
+      ? Number(Number(row.client_avg_rating).toFixed(1))
+      : null;
+  const totalSpentVal = Number(row.client_total_spent || 0);
+
+  const budgetType = (row.budget_type || 'fixed').toLowerCase() === 'hourly' ? 'hourly' : 'fixed';
+  const isVerified = Boolean(row.client_is_verified || row.client_email_verified_at);
+
+  return {
+    id: row.id,
+    client_id: row.client_id,
+    title: row.title,
+    description: row.description,
+    category: row.category,
+    status: row.status,
+    budget: row.budget,
+    price: row.budget,
+    budgetType,
+    projectType: budgetType === 'hourly' ? 'Hourly Rate' : 'Fixed Price',
+    hourlyMin: row.hourly_min ?? null,
+    hourlyMax: row.hourly_max ?? null,
+    experienceLevel: row.experience_level || null,
+    level: row.experience_level || null,
+    estimatedDuration: row.estimated_duration || null,
+    duration: row.estimated_duration || null,
+    deadline: row.deadline ? new Date(row.deadline).toISOString() : null,
+    skills: skillList,
+    attachments: attachmentList,
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
+    posted: formatRelativePosted(row.created_at),
+    proposalCount: Number(row.proposal_count || 0),
+    // Backwards-compatible public company field (strictly null when individual or confidential!)
+    company: publicCompanyName,
+    location: row.client_location || row.client_country || null,
+    paymentVerified: isVerified,
+    client: {
+      id: row.client_id,
+      displayName: row.client_name || 'Marketplace Client',
+      clientType: rawClientType || (publicCompanyName ? 'Company' : 'Individual'),
+      isIndividual,
+      isVerified,
+      profileImage: row.client_avatar || null,
+      companyName: publicCompanyName,
+      companyVisibility,
+      location: row.client_location || row.client_country || null,
+      industry: isConfidential ? null : row.client_industry || null,
+      website: isConfidential ? null : row.client_website || null,
+      memberSince: row.client_created_at
+        ? new Date(row.client_created_at).getFullYear().toString()
+        : null,
+      jobsPostedCount: Number(row.client_jobs_count || 0),
+      hiresCount: Number(row.client_contracts_count || 0),
+      rating: clientRating,
+      reviewCount,
+      totalSpent: totalSpentVal > 0 ? totalSpentVal : null,
+    },
+  };
+}
+
+const PROJECT_BASE_SELECT = `
+  SELECT p.id, p.client_id, p.title, p.description, p.category, p.budget,
+         p.budget_type, p.hourly_min, p.hourly_max, p.experience_level,
+         p.estimated_duration, p.skills, p.is_company_confidential,
+         p.deadline, p.status, p.attachments, p.created_at,
+         u.name as client_name, u.is_verified as client_is_verified,
+         u.email_verified_at as client_email_verified_at, u.created_at as client_created_at,
+         pr.profile_image as client_avatar,
+         pr.location as client_location, pr.country as client_country,
+         pr.client_type, pr.company_name as client_company,
+         pr.is_company_public, pr.industry as client_industry, pr.website as client_website,
+         (SELECT COUNT(*) FROM proposals prop WHERE prop.project_id = p.id) as proposal_count,
+         (SELECT COUNT(*) FROM projects pj WHERE pj.client_id = u.id) as client_jobs_count,
+         (SELECT COUNT(*) FROM contracts ct WHERE ct.client_id = u.id) as client_contracts_count,
+         (SELECT AVG(rv.rating) FROM reviews rv WHERE rv.reviewee_id = u.id) as client_avg_rating,
+         (SELECT COUNT(*) FROM reviews rv WHERE rv.reviewee_id = u.id) as client_review_count,
+         (SELECT COALESCE(SUM(pay.amount), 0)
+          FROM payments pay
+          JOIN contracts c2 ON pay.contract_id = c2.id
+          WHERE c2.client_id = u.id AND pay.status = 'completed') as client_total_spent
+  FROM projects p
+  LEFT JOIN users u ON p.client_id = u.id
+  LEFT JOIN profiles pr ON u.id = pr.user_id
+`;
+
+export async function fetchProjectsFromDb(query = {}) {
+  const db = getDbPool();
+  const { q, category, minPrice, maxPrice, experienceLevel, freelancerId, clientId, includeAllStatuses, status } = query;
+
+  let sql = `${PROJECT_BASE_SELECT} WHERE 1=1`;
+  const params = [];
+
+  if (clientId && !isNaN(parseInt(clientId))) {
+    params.push(parseInt(clientId));
+    sql += ` AND p.client_id = $${params.length}`;
+  }
+
+  if (status) {
+    params.push(status);
+    sql += ` AND p.status = $${params.length}`;
+  } else if (!includeAllStatuses) {
+    sql += ` AND p.status = 'open'`;
+  }
+
+  if (freelancerId && !isNaN(parseInt(freelancerId))) {
+    params.push(parseInt(freelancerId));
+    sql += ` AND NOT EXISTS (
+      SELECT 1 FROM proposals pr_applied
+      WHERE pr_applied.project_id = p.id
+        AND pr_applied.freelancer_id = $${params.length}
+    )`;
+  }
+
+  if (q) {
+    params.push(`%${q.toLowerCase()}%`);
+    sql += ` AND (LOWER(p.title) LIKE $${params.length}
+      OR LOWER(p.description) LIKE $${params.length}
+      OR LOWER(p.category) LIKE $${params.length}
+      OR LOWER(COALESCE(u.name, '')) LIKE $${params.length}
+      OR (pr.is_company_public IS NOT FALSE AND COALESCE(p.is_company_confidential, false) = false AND LOWER(COALESCE(pr.company_name, '')) LIKE $${params.length}))`;
+  }
+
+  if (category) {
+    params.push(category);
+    sql += ` AND p.category = $${params.length}`;
+  }
+
+  if (experienceLevel) {
+    params.push(experienceLevel.toLowerCase());
+    sql += ` AND LOWER(COALESCE(p.experience_level, '')) LIKE '%' || $${params.length} || '%'`;
+  }
+
+  if (minPrice) {
+    params.push(parseFloat(minPrice));
+    sql += ` AND p.budget >= $${params.length}`;
+  }
+
+  if (maxPrice) {
+    params.push(parseFloat(maxPrice));
+    sql += ` AND p.budget <= $${params.length}`;
+  }
+
+  sql += ` ORDER BY p.id DESC`;
+
+  const res = await db.query(sql, params);
+  return res.rows.map(serializeProjectRow);
+}
+
+export async function fetchProjectByIdFromDb(projectId) {
+  const db = getDbPool();
+  const id = parseInt(projectId);
+  if (isNaN(id)) return null;
+  const res = await db.query(`${PROJECT_BASE_SELECT} WHERE p.id = $1 LIMIT 1`, [id]);
+  if (!res.rows.length) return null;
+  return serializeProjectRow(res.rows[0]);
+}
+
+export async function fetchPublicClientProfileFromDb(clientId) {
+  const db = getDbPool();
+  const cid = parseInt(clientId);
+  if (isNaN(cid)) return null;
+
+  const res = await db.query(
+    `SELECT u.id, u.name, u.role, u.is_verified, u.email_verified_at, u.created_at,
+            pr.profile_image, pr.bio, pr.location, pr.country, pr.client_type,
+            pr.company_name, pr.is_company_public, pr.industry, pr.company_size,
+            pr.website, pr.company_description,
+            (SELECT COUNT(*) FROM projects pj WHERE pj.client_id = u.id AND pj.status = 'open') as open_projects_count,
+            (SELECT COUNT(*) FROM projects pj WHERE pj.client_id = u.id) as total_projects_count,
+            (SELECT COUNT(*) FROM contracts ct WHERE ct.client_id = u.id) as hires_count,
+            (SELECT AVG(rv.rating) FROM reviews rv WHERE rv.reviewee_id = u.id) as avg_rating,
+            (SELECT COUNT(*) FROM reviews rv WHERE rv.reviewee_id = u.id) as review_count,
+            (SELECT COALESCE(SUM(pay.amount), 0)
+             FROM payments pay
+             JOIN contracts c2 ON pay.contract_id = c2.id
+             WHERE c2.client_id = u.id AND pay.status = 'completed') as total_spent
+     FROM users u
+     LEFT JOIN profiles pr ON u.id = pr.user_id
+     WHERE u.id = $1 AND u.role = 'client'
+     LIMIT 1`,
+    [cid]
+  );
+
+  if (!res.rows.length) return null;
+  const r = res.rows[0];
+  const isIndividual =
+    (r.client_type && r.client_type.toLowerCase() === 'individual') ||
+    (!r.client_type && !r.company_name);
+  const isConfidential = r.is_company_public === false;
+  const publicCompanyName = !isIndividual && !isConfidential && r.company_name ? r.company_name : null;
+
+  const projectsRes = await db.query(
+    `${PROJECT_BASE_SELECT} WHERE p.client_id = $1 AND p.status = 'open' ORDER BY p.id DESC`,
+    [cid]
+  );
+
+  return {
+    id: r.id,
+    displayName: r.name,
+    isVerified: Boolean(r.is_verified || r.email_verified_at),
+    profileImage: r.profile_image || null,
+    clientType: r.client_type || (publicCompanyName ? 'Company' : 'Individual'),
+    isIndividual,
+    companyName: publicCompanyName,
+    companyVisibility: isConfidential ? 'confidential' : (publicCompanyName ? 'public' : 'individual'),
+    industry: isConfidential ? null : (r.industry || null),
+    companySize: isConfidential ? null : (r.company_size || null),
+    website: isConfidential ? null : (r.website || null),
+    companyDescription: isConfidential ? null : (r.company_description || r.bio || null),
+    location: r.location || r.country || null,
+    memberSince: r.created_at ? new Date(r.created_at).getFullYear().toString() : null,
+    openProjectsCount: Number(r.open_projects_count || 0),
+    totalProjectsCount: Number(r.total_projects_count || 0),
+    hiresCount: Number(r.hires_count || 0),
+    rating: Number(r.review_count || 0) > 0 && r.avg_rating != null ? Number(Number(r.avg_rating).toFixed(1)) : null,
+    reviewCount: Number(r.review_count || 0),
+    totalSpent: Number(r.total_spent || 0) > 0 ? Number(r.total_spent) : null,
+    openProjects: projectsRes.rows.map(serializeProjectRow),
+  };
+}
+
+export async function reportProjectInDb({ projectId, reporterId = null, reason, details = '' }) {
+  const db = getDbPool();
+  const res = await db.query(
+    `INSERT INTO project_reports (project_id, reporter_id, reason, details, created_at)
+     VALUES ($1, $2, $3, $4, NOW())
+     RETURNING id, project_id, reason, created_at`,
+    [parseInt(projectId), reporterId ? parseInt(reporterId) : null, reason, details || null]
+  );
+  return res.rows[0];
+}
+
+export async function fetchFreelancersFromDb(query = {}) {
+  const db = getDbPool();
+  const { q, skill, minRate, maxRate } = query;
+
+  let sql = `
+    SELECT u.id, u.name, u.email, u.role, u.is_verified,
+           p.title, p.bio, p.hourly_rate, p.experience_years, p.location, p.skills, p.profile_image,
+           p.portfolio_url, p.github_url, p.linkedin_url, p.services_offered
+    FROM users u
+    JOIN profiles p ON u.id = p.user_id
+    WHERE u.role = 'freelancer' AND (p.title IS NOT NULL OR p.hourly_rate IS NOT NULL)
+  `;
+  const params = [];
+
+  if (q) {
+    params.push(`%${q.toLowerCase()}%`);
+    sql += ` AND (LOWER(u.name) LIKE $${params.length} OR LOWER(COALESCE(p.title, '')) LIKE $${params.length} OR LOWER(COALESCE(p.bio, '')) LIKE $${params.length})`;
+  }
+
+  if (minRate) {
+    params.push(parseFloat(minRate));
+    sql += ` AND p.hourly_rate >= $${params.length}`;
+  }
+
+  if (maxRate) {
+    params.push(parseFloat(maxRate));
+    sql += ` AND p.hourly_rate <= $${params.length}`;
+  }
+
+  sql += ` ORDER BY p.hourly_rate DESC NULLS LAST, u.id DESC`;
+
+  const res = await db.query(sql, params);
+
+  return res.rows.map((row, idx) => {
+    let skillList = [];
+    if (Array.isArray(row.skills)) {
+      skillList = row.skills;
+    } else if (typeof row.skills === 'string') {
+      try {
+        skillList = JSON.parse(row.skills);
+      } catch (_) {
+        skillList = row.skills.replace(/[{}"']/g, '').split(',').map(s => s.trim()).filter(Boolean);
+      }
+    }
+    if (!skillList.length) {
+      skillList = ['AI Engineer', 'Python', 'FastAPI'];
+    }
+
+    return {
+      id: row.id,
+      name: row.name || 'AI Specialist',
+      email: row.email,
+      title: row.title || 'AI & Full-Stack Developer',
+      bio: row.bio || 'Experienced developer specializing in autonomous AI workflows, modern web frameworks, and robust API design.',
+      hourlyRate: `$${row.hourly_rate || 50}/hr`,
+      rawRate: row.hourly_rate || 50,
+      experienceYears: row.experience_years || 4,
+      location: row.location || 'Remote',
+      skills: skillList,
+      imageUrl: row.profile_image || `https://images.unsplash.com/photo-${1534528741775 + (idx * 1000)}?auto=format&fit=crop&w=400&h=400&q=80`,
+      rating: 4.8 + ((idx % 3) * 0.1),
+      reviews: 20 + ((idx * 7) % 45),
+      portfolioUrl: row.portfolio_url,
+      githubUrl: row.github_url,
+      linkedinUrl: row.linkedin_url,
+      servicesOffered: row.services_offered,
+      isVerified: row.is_verified || true
+    };
+  });
+}
+
+export async function fetchProposalsFromDb(freelancerId = null) {
+  const db = getDbPool();
+  const params = [];
+  let sql = `
+    SELECT pr.id, pr.freelancer_id, pr.proposed_price, pr.estimated_delivery, pr.status, pr.created_at, pr.cover_letter,
+           p.id as project_id, p.title as project_title, p.category as project_category, p.budget as project_budget,
+           p.budget_type, p.is_company_confidential,
+           u.name as client_name, prof.company_name, prof.client_type, prof.is_company_public
+    FROM proposals pr
+    JOIN projects p ON pr.project_id = p.id
+    JOIN users u ON p.client_id = u.id
+    LEFT JOIN profiles prof ON u.id = prof.user_id
+  `;
+  if (freelancerId && !isNaN(parseInt(freelancerId))) {
+    params.push(parseInt(freelancerId));
+    sql += ` WHERE pr.freelancer_id = $1`;
+  }
+  sql += ` ORDER BY pr.id DESC`;
+
+  const res = await db.query(sql, params);
+  return res.rows.map(r => {
+    const isIndividual = (r.client_type || '').toLowerCase() === 'individual' || (!r.client_type && !r.company_name);
+    const isConf = Boolean(r.is_company_confidential) || r.is_company_public === false;
+    const publicClientLabel = (!isIndividual && !isConf && r.company_name) ? r.company_name : r.client_name;
+    return {
+      id: r.id,
+      freelancerId: r.freelancer_id,
+      projectId: r.project_id,
+      projectTitle: r.project_title,
+      clientName: publicClientLabel,
+      appliedDate: r.created_at ? new Date(r.created_at).toISOString().split('T')[0] : 'Today',
+      status: r.status === 'pending' ? 'In Review' : (r.status === 'accepted' ? 'Accepted' : 'In Review'),
+      bidAmount: r.proposed_price,
+      type: (r.budget_type || 'fixed') === 'hourly' ? 'Hourly' : 'Fixed',
+      coverLetter: r.cover_letter,
+      delivery: r.estimated_delivery
+    };
+  });
+}
+
+export async function fetchNotificationsFromDb(userId = null) {
+  const db = getDbPool();
+  let sql = `
+    SELECT id, user_id, title, content, type, is_read, created_at
+    FROM notifications
+  `;
+  const params = [];
+  if (userId) {
+    params.push(userId);
+    sql += ` WHERE user_id = $${params.length}`;
+  }
+  sql += ` ORDER BY created_at DESC LIMIT 50`;
+  
+  const res = await db.query(sql, params);
+  return res.rows.map(r => ({
+    id: r.id,
+    userId: r.user_id,
+    title: r.title,
+    content: r.content,
+    type: r.type,
+    isRead: r.is_read,
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()
+  }));
+}
+
+export async function markNotificationAsReadInDb(notifId) {
+  const db = getDbPool();
+  await db.query(`UPDATE notifications SET is_read = true WHERE id = $1`, [notifId]);
+  return { success: true };
+}
+
+export async function markAllNotificationsAsReadInDb(userId = null) {
+  const db = getDbPool();
+  if (userId) {
+    await db.query(`UPDATE notifications SET is_read = true WHERE user_id = $1 AND is_read = false`, [userId]);
+  } else {
+    await db.query(`UPDATE notifications SET is_read = true WHERE is_read = false`);
+  }
+  return { success: true };
+}
+
+export async function fetchConversationsFromDb(userId) {
+  if (!userId) return [];
+  const db = getDbPool();
+  const uid = parseInt(userId);
+
+  const sql = `
+    SELECT m.id, m.sender_id, m.receiver_id, m.message, m.is_read, m.created_at,
+           u.id as partner_id, u.name as partner_name, u.email as partner_email, u.role as partner_role,
+           p.title as partner_title, p.company_name as partner_company, p.profile_image as partner_avatar
+    FROM messages m
+    JOIN users u ON u.id = CASE WHEN m.sender_id = $1 THEN m.receiver_id ELSE m.sender_id END
+    LEFT JOIN profiles p ON p.user_id = u.id
+    WHERE m.sender_id = $1 OR m.receiver_id = $1
+    ORDER BY m.created_at DESC, m.id DESC
+  `;
+
+  const res = await db.query(sql, [uid]);
+  const convMap = new Map();
+
+  for (const row of res.rows) {
+    const pid = row.partner_id;
+    if (!convMap.has(pid)) {
+      convMap.set(pid, {
+        partnerId: pid,
+        partnerName: row.partner_name || 'Marketplace User',
+        partnerEmail: row.partner_email,
+        partnerRole: row.partner_role || 'freelancer',
+        partnerTitle: row.partner_title || row.partner_company || (row.partner_role === 'client' ? 'Verified Client' : 'AI Specialist'),
+        partnerAvatar: row.partner_avatar || null,
+        lastMessage: row.message,
+        lastMessageAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+        lastSenderId: row.sender_id,
+        unreadCount: 0,
+      });
+    }
+    if (row.receiver_id === uid && !row.is_read) {
+      convMap.get(pid).unreadCount += 1;
+    }
+  }
+
+  return Array.from(convMap.values());
+}
+
+export async function fetchThreadMessagesFromDb(userId, partnerId) {
+  const db = getDbPool();
+  const uid = parseInt(userId);
+  const pid = parseInt(partnerId);
+
+  const sql = `
+    SELECT id, sender_id, receiver_id, contract_id, message, attachments, is_read, created_at
+    FROM messages
+    WHERE (sender_id = $1 AND receiver_id = $2)
+       OR (sender_id = $2 AND receiver_id = $1)
+    ORDER BY created_at ASC, id ASC
+  `;
+
+  const res = await db.query(sql, [uid, pid]);
+
+  // Mark incoming messages as read
+  await db.query(
+    `UPDATE messages SET is_read = true WHERE sender_id = $1 AND receiver_id = $2 AND is_read = false`,
+    [pid, uid]
+  );
+
+  return res.rows.map(r => ({
+    id: r.id,
+    senderId: r.sender_id,
+    receiverId: r.receiver_id,
+    contractId: r.contract_id,
+    message: r.message,
+    isRead: r.is_read,
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()
+  }));
+}
+
+export async function sendMessageInDb({ senderId, receiverId, message, contractId = null }) {
+  const db = getDbPool();
+  const res = await db.query(
+    `INSERT INTO messages (sender_id, receiver_id, contract_id, message, is_read, created_at)
+     VALUES ($1, $2, $3, $4, false, NOW())
+     RETURNING id, sender_id, receiver_id, contract_id, message, is_read, created_at`,
+    [parseInt(senderId), parseInt(receiverId), contractId, message]
+  );
+  const r = res.rows[0];
+  return {
+    id: r.id,
+    senderId: r.sender_id,
+    receiverId: r.receiver_id,
+    contractId: r.contract_id,
+    message: r.message,
+    isRead: r.is_read,
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()
+  };
+}
+
+export async function fetchContactsFromDb(excludeUserId = null) {
+  const db = getDbPool();
+  const params = [];
+  let sql = `
+    SELECT u.id, u.name, u.email, u.role, p.title, p.company_name, p.profile_image
+    FROM users u
+    LEFT JOIN profiles p ON p.user_id = u.id
+    WHERE u.is_active = true
+  `;
+  if (excludeUserId) {
+    params.push(parseInt(excludeUserId));
+    sql += ` AND u.id != $1`;
+  }
+  sql += ` AND (p.title IS NOT NULL OR p.company_name IS NOT NULL OR u.id IN (1, 4, 9, 11, 37, 38, 39, 40, 41, 42, 43))
+           ORDER BY u.id DESC LIMIT 20`;
+
+  const res = await db.query(sql, params);
+  return res.rows.map(r => ({
+    partnerId: r.id,
+    partnerName: r.name,
+    partnerEmail: r.email,
+    partnerRole: r.role,
+    partnerTitle: r.title || r.company_name || (r.role === 'client' ? 'Verified Client' : 'AI Specialist'),
+    partnerAvatar: r.profile_image || null,
+  }));
+}
+
+async function resolveAiConversationId(userId, requestedConvId = null) {
+  if (!userId) return null;
+  const db = getDbPool();
+  const uid = parseInt(userId);
+  if (requestedConvId && !isNaN(parseInt(requestedConvId))) {
+    const owned = await db.query(
+      `SELECT id FROM ai_conversations WHERE id = $1 AND user_id = $2 LIMIT 1`,
+      [parseInt(requestedConvId), uid]
+    );
+    if (owned.rows.length > 0) return owned.rows[0].id;
+  }
+  const created = await db.query(
+    `INSERT INTO ai_conversations (user_id, created_at) VALUES ($1, NOW()) RETURNING id`,
+    [uid]
+  );
+  return created.rows[0].id;
+}
+
+export async function fetchAiConversationsFromDb(userId) {
+  if (!userId) return [];
+  const db = getDbPool();
+  const uid = parseInt(userId);
+  const res = await db.query(
+    `SELECT c.id, c.created_at,
+            (SELECT m1.content FROM ai_messages m1 WHERE m1.conversation_id = c.id AND m1.role = 'user' ORDER BY m1.id ASC LIMIT 1) as first_prompt,
+            (SELECT m2.content FROM ai_messages m2 WHERE m2.conversation_id = c.id ORDER BY m2.id DESC LIMIT 1) as last_message,
+            (SELECT m3.created_at FROM ai_messages m3 WHERE m3.conversation_id = c.id ORDER BY m3.id DESC LIMIT 1) as last_message_at,
+            (SELECT COUNT(*) FROM ai_messages m4 WHERE m4.conversation_id = c.id) as message_count
+     FROM ai_conversations c
+     WHERE c.user_id = $1
+       AND EXISTS (SELECT 1 FROM ai_messages m WHERE m.conversation_id = c.id)
+     ORDER BY COALESCE((SELECT MAX(m5.created_at) FROM ai_messages m5 WHERE m5.conversation_id = c.id), c.created_at) DESC, c.id DESC
+     LIMIT 30`,
+    [uid]
+  );
+  return res.rows.map(r => ({
+    id: r.id,
+    title: r.first_prompt ? (r.first_prompt.length > 64 ? `${r.first_prompt.slice(0, 61)}...` : r.first_prompt) : 'New Chat',
+    lastMessage: r.last_message || '',
+    messageCount: Number(r.message_count || 0),
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+    updatedAt: r.last_message_at
+      ? new Date(r.last_message_at).toISOString()
+      : (r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()),
+  }));
+}
+
+export async function fetchAiHistoryFromDb(userId, conversationId = null) {
+  if (!userId) return [];
+  const db = getDbPool();
+  const uid = parseInt(userId);
+  let convId = conversationId ? parseInt(conversationId) : null;
+  if (!convId || isNaN(convId)) {
+    const latest = await db.query(
+      `SELECT id FROM ai_conversations WHERE user_id = $1 ORDER BY id DESC LIMIT 1`,
+      [uid]
+    );
+    if (latest.rows.length === 0) return [];
+    convId = latest.rows[0].id;
+  } else {
+    const owned = await db.query(
+      `SELECT id FROM ai_conversations WHERE id = $1 AND user_id = $2 LIMIT 1`,
+      [convId, uid]
+    );
+    if (owned.rows.length === 0) return [];
+  }
+  const res = await db.query(
+    `SELECT id, role, content, created_at
+     FROM ai_messages
+     WHERE conversation_id = $1
+     ORDER BY id ASC`,
+    [convId]
+  );
+  return res.rows.map(r => ({
+    id: r.id,
+    role: r.role,
+    content: r.content,
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+  }));
+}
+
+export async function deleteAiConversationInDb(userId, conversationId) {
+  if (!userId || !conversationId) return { success: false };
+  const db = getDbPool();
+  const uid = parseInt(userId);
+  const cid = parseInt(conversationId);
+  await db.query(
+    `DELETE FROM ai_messages WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE id = $1 AND user_id = $2)`,
+    [cid, uid]
+  );
+  await db.query(`DELETE FROM ai_conversations WHERE id = $1 AND user_id = $2`, [cid, uid]);
+  return { success: true };
+}
+
+export async function clearAiHistoryInDb(userId) {
+  if (!userId) return { success: true };
+  const db = getDbPool();
+  const uid = parseInt(userId);
+  await db.query(
+    `DELETE FROM ai_messages WHERE conversation_id IN (SELECT id FROM ai_conversations WHERE user_id = $1)`,
+    [uid]
+  );
+  await db.query(`DELETE FROM ai_conversations WHERE user_id = $1`, [uid]);
+  return { success: true };
+}
+
+function formatBudgetShort(p) {
+  if (p.budgetType === 'hourly') {
+    return p.hourlyMin && p.hourlyMax
+      ? `$${p.hourlyMin}–$${p.hourlyMax}/hr`
+      : `$${p.budget}/hr`;
+  }
+  return `$${Number(p.budget || 0).toLocaleString()} Fixed`;
+}
+
+function buildSmartMarketplaceReply({ prompt, userName, userRole, profile, projects, notifications, freelancers, appliedProposals = [] }) {
+  const q = (prompt || '').toLowerCase();
+  const isClient = (userRole || '').toLowerCase() === 'client';
+
+  // Extract budget threshold if user mentions numbers like "under 2000" or "above 1000"
+  const underMatch = q.match(/(?:under|below|less than|<)\s*\$?(\d+)/);
+  const aboveMatch = q.match(/(?:above|over|more than|min|>)\s*\$?(\d+)/);
+  const maxBudget = underMatch ? parseFloat(underMatch[1]) : null;
+  const minBudget = aboveMatch ? parseFloat(aboveMatch[1]) : null;
+
+  // Queries asking which jobs the freelancer already applied to
+  if (
+    !isClient &&
+    (q.includes('applied') || q.includes('my proposals') || q.includes('my applications') || q.includes('submitted'))
+  ) {
+    if (!appliedProposals || appliedProposals.length === 0) {
+      return {
+        reply: `You haven't submitted any proposals yet, ${userName || 'there'}. Ask me to show open jobs whenever you're ready to apply!`,
+        suggestedProjects: [],
+      };
+    }
+    const lines = appliedProposals
+      .map(a => `• **${a.projectTitle}** — $${Number(a.bidAmount || 0).toLocaleString()} · ${a.delivery} (${a.status}) · Client: ${a.clientName}`)
+      .join('\n');
+    return {
+      reply: `You have applied to **${appliedProposals.length} job${appliedProposals.length === 1 ? '' : 's'}**:\n\n${lines}`,
+      suggestedProjects: appliedProposals.map(a => ({
+        id: a.projectId,
+        title: a.projectTitle,
+        budget: a.bidAmount,
+        budgetType: (a.type || '').toLowerCase() === 'hourly' ? 'hourly' : 'fixed',
+        client: { companyVisibility: 'public', companyName: a.clientName, displayName: a.clientName },
+        alreadyApplied: true,
+      })),
+    };
+  }
+
+  // Check notification / alert summary queries
+  if (q.includes('notification') || q.includes('alert') || q.includes('unread') || q.includes('update')) {
+    const unread = (notifications || []).filter(n => !n.isRead);
+    if (!notifications || notifications.length === 0) {
+      return {
+        reply: `You currently have no notifications in your inbox, ${userName || 'there'}. As soon as clients respond to proposals or release escrow milestones, they'll appear here.`,
+        suggestedProjects: [],
+      };
+    }
+    const topItems = (unread.length > 0 ? unread : notifications).slice(0, 3);
+    const lines = topItems.map(n => `• **${n.title}** — ${n.content}`).join('\n');
+    return {
+      reply: `You have **${unread.length} unread** notification${unread.length === 1 ? '' : 's'} (out of ${notifications.length} total):\n\n${lines}`,
+      suggestedProjects: [],
+    };
+  }
+
+  // Proposal / cover letter drafting
+  if (q.includes('proposal') || q.includes('cover letter') || q.includes('draft') || q.includes('apply')) {
+    const matched = projects.find(p =>
+      p.title.toLowerCase().split(' ').some(w => w.length > 3 && q.includes(w))
+    ) || projects[0];
+
+    if (!matched) {
+      return {
+        reply: `I don't see any open projects to draft a proposal for right now. Check back soon or adjust your filters in Find Projects!`,
+        suggestedProjects: [],
+      };
+    }
+
+    const clientGreeting =
+      matched.client?.companyVisibility === 'public' && matched.client?.companyName
+        ? matched.client.companyName
+        : matched.client?.displayName || 'there';
+    const userSkills = Array.isArray(profile?.skills) && profile.skills.length
+      ? profile.skills.slice(0, 3).join(', ')
+      : (matched.skills || []).slice(0, 3).join(', ') || 'full-stack engineering';
+
+    return {
+      reply: `Here is a tailored proposal draft for **${matched.title}** (${formatBudgetShort(matched)}):\n\n> Hi ${clientGreeting},\n>\n> I carefully reviewed the scope for "${matched.title}" and would love to help deliver it. My background in ${userSkills} aligns closely with your requirements${matched.experienceLevel ? ` (${matched.experienceLevel} level)` : ''}.\n>\n> I can share an initial architecture breakdown within 48 hours and provide clean, well-tested milestone deliverables${matched.estimatedDuration ? ` over ${matched.estimatedDuration}` : ''}.\n>\n> Best regards,\n> ${userName || 'Freelancer'}\n\nClick the project card below to submit this directly!`,
+      suggestedProjects: [matched],
+    };
+  }
+
+  // Client looking for talent
+  if (isClient && (q.includes('freelancer') || q.includes('talent') || q.includes('hire') || q.includes('developer') || q.includes('designer'))) {
+    const words = q.split(/\W+/).filter(w => w.length > 2);
+    let matches = freelancers.filter(f =>
+      words.some(w =>
+        (f.title || '').toLowerCase().includes(w) ||
+        (f.name || '').toLowerCase().includes(w) ||
+        (f.skills || []).some(s => s.toLowerCase().includes(w))
+      )
+    );
+    if (matches.length === 0) matches = freelancers.slice(0, 3);
+    const list = matches.slice(0, 3).map(f =>
+      `• **${f.name}** — ${f.title} (${f.hourlyRate}, ${(f.skills || []).slice(0, 3).join(', ')})`
+    ).join('\n');
+    return {
+      reply: `Here are verified specialists currently available on the platform:\n\n${list}`,
+      suggestedProjects: [],
+    };
+  }
+
+  // Project matching / search / recommendation
+  if (
+    q.includes('project') ||
+    q.includes('job') ||
+    q.includes('work') ||
+    q.includes('recommend') ||
+    q.includes('find') ||
+    q.includes('fixed') ||
+    q.includes('hourly') ||
+    q.includes('skill') ||
+    maxBudget !== null ||
+    minBudget !== null
+  ) {
+    let matches = [...projects];
+
+    if (q.includes('fixed')) matches = matches.filter(p => p.budgetType === 'fixed');
+    if (q.includes('hourly')) matches = matches.filter(p => p.budgetType === 'hourly');
+    if (maxBudget !== null) matches = matches.filter(p => Number(p.budget) <= maxBudget);
+    if (minBudget !== null) matches = matches.filter(p => Number(p.budget) >= minBudget);
+
+    const stopWords = new Set(['find', 'show', 'give', 'projects', 'project', 'jobs', 'job', 'with', 'for', 'best', 'matching', 'recommend', 'recommended', 'my', 'skills', 'under', 'above', 'fixed', 'hourly', 'open', 'the', 'and', 'some']);
+    const keywords = q.split(/\W+/).filter(w => w.length > 1 && !stopWords.has(w) && !/^\d+$/.test(w));
+
+    if (keywords.length > 0) {
+      const kwMatches = matches.filter(p =>
+        keywords.some(kw =>
+          p.title.toLowerCase().includes(kw) ||
+          p.description.toLowerCase().includes(kw) ||
+          (p.category || '').toLowerCase().includes(kw) ||
+          (p.skills || []).some(s => s.toLowerCase().includes(kw))
+        )
+      );
+      if (kwMatches.length > 0) matches = kwMatches;
+    } else if (Array.isArray(profile?.skills) && profile.skills.length > 0) {
+      const profSkills = profile.skills.map(s => s.toLowerCase());
+      matches.sort((a, b) => {
+        const scoreA = (a.skills || []).filter(s => profSkills.some(ps => s.toLowerCase().includes(ps))).length;
+        const scoreB = (b.skills || []).filter(s => profSkills.some(ps => s.toLowerCase().includes(ps))).length;
+        return scoreB - scoreA;
+      });
+    }
+
+    const top = matches.slice(0, 3);
+    if (top.length === 0) {
+      return {
+        reply: `No open projects matched those criteria right now. Try broadening your budget range or keywords!`,
+        suggestedProjects: [],
+      };
+    }
+
+    const summaryLines = top.map(p => {
+      const who =
+        p.client?.companyVisibility === 'public' && p.client?.companyName
+          ? p.client.companyName
+          : p.client?.companyVisibility === 'confidential'
+          ? `${p.client.displayName} (Confidential Company)`
+          : `${p.client?.displayName || 'Client'} (Individual)`;
+      return `• **${p.title}** — ${formatBudgetShort(p)} · ${who}`;
+    }).join('\n');
+
+    return {
+      reply: `I found **${matches.length} open project${matches.length === 1 ? '' : 's'}** from the live marketplace:\n\n${summaryLines}\n\nTap any project below to open full details or submit a proposal.`,
+      suggestedProjects: top,
+    };
+  }
+
+  // Profile status / greeting / general help
+  const openCount = projects.length;
+  const unreadCount = (notifications || []).filter(n => !n.isRead).length;
+  return {
+    reply: `Hi ${userName || 'there'}! I'm your **Freelance Marketplace AI** assistant.\n\nRight now there are **${openCount} open project${openCount === 1 ? '' : 's'}** available${unreadCount > 0 ? ` and **${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}**` : ''}.\n\nAsk me to:\n• Recommend open jobs matching your skills\n• Filter projects by fixed price, hourly rate, or budget\n• Draft a tailored proposal cover letter for any listing\n• Summarize your unread notifications`,
+    suggestedProjects: projects.slice(0, 2),
+  };
+}
+
+function matchProjectsForPrompt(prompt, projects, profile) {
+  const q = (prompt || '').toLowerCase();
+  const underMatch = q.match(/(?:under|below|less than|<)\s*\$?(\d+)/);
+  const aboveMatch = q.match(/(?:above|over|more than|min|>)\s*\$?(\d+)/);
+  const maxBudget = underMatch ? parseFloat(underMatch[1]) : null;
+  const minBudget = aboveMatch ? parseFloat(aboveMatch[1]) : null;
+
+  let matches = [...projects];
+  if (q.includes('fixed')) matches = matches.filter(p => p.budgetType === 'fixed');
+  if (q.includes('hourly')) matches = matches.filter(p => p.budgetType === 'hourly');
+  if (maxBudget !== null) matches = matches.filter(p => Number(p.budget) <= maxBudget);
+  if (minBudget !== null) matches = matches.filter(p => Number(p.budget) >= minBudget);
+
+  const stopWords = new Set(['find', 'show', 'give', 'projects', 'project', 'jobs', 'job', 'with', 'for', 'best', 'matching', 'recommend', 'recommended', 'my', 'skills', 'under', 'above', 'fixed', 'hourly', 'open', 'the', 'and', 'some', 'send', 'proposal', 'proposals', 'apply', 'all', 'altogether', 'to', 'available', 'right', 'now', 'help', 'me']);
+  const keywords = q.split(/\W+/).filter(w => w.length > 1 && !stopWords.has(w) && !/^\d+$/.test(w));
+
+  if (keywords.length > 0) {
+    const kwMatches = matches.filter(p =>
+      keywords.some(kw =>
+        p.title.toLowerCase().includes(kw) ||
+        p.description.toLowerCase().includes(kw) ||
+        (p.category || '').toLowerCase().includes(kw) ||
+        (p.skills || []).some(s => s.toLowerCase().includes(kw))
+      )
+    );
+    if (kwMatches.length > 0) matches = kwMatches;
+  } else if (Array.isArray(profile?.skills) && profile.skills.length > 0) {
+    const profSkills = profile.skills.map(s => s.toLowerCase());
+    matches.sort((a, b) => {
+      const scoreA = (a.skills || []).filter(s => profSkills.some(ps => s.toLowerCase().includes(ps))).length;
+      const scoreB = (b.skills || []).filter(s => profSkills.some(ps => s.toLowerCase().includes(ps))).length;
+      return scoreB - scoreA;
+    });
+  }
+  return matches.slice(0, 6);
+}
+
+export async function recordAiProposalMessageInDb({ userId, conversationId = null, submittedProjects = [] }) {
+  const db = getDbPool();
+  if (!submittedProjects.length) return null;
+  const convId = userId ? await resolveAiConversationId(userId, conversationId) : null;
+  const lines = submittedProjects
+    .map(
+      p =>
+        `• **${p.title}** — $${Number(p.proposedPrice ?? p.budget ?? 0).toLocaleString()} · ${p.delivery || '1 to 2 weeks'} (In Review)`
+    )
+    .join('\n');
+
+  const content = `You applied to **${submittedProjects.length} job${submittedProjects.length === 1 ? '' : 's'}**:\n\n${lines}`;
+
+  let saved = null;
+  if (convId) {
+    const ins = await db.query(
+      `INSERT INTO ai_messages (conversation_id, role, content, created_at)
+       VALUES ($1, 'assistant', $2, NOW())
+       RETURNING id, role, content, created_at`,
+      [convId, content]
+    );
+    saved = ins.rows[0];
+  }
+
+  return {
+    id: saved?.id || Date.now(),
+    conversationId: convId,
+    role: 'assistant',
+    content,
+    createdAt: saved?.created_at ? new Date(saved.created_at).toISOString() : new Date().toISOString(),
+    suggestedProjects: submittedProjects.map(p => ({
+      id: p.id,
+      title: p.title,
+      budget: p.proposedPrice ?? p.budget,
+      budgetType: p.budgetType || 'fixed',
+      budgetText: p.budgetText || `$${Number(p.proposedPrice ?? p.budget ?? 0).toLocaleString()}`,
+      clientLabel: p.clientLabel || 'Client',
+      alreadyApplied: true,
+    })),
+  };
+}
+
+export async function generateAiChatReplyInDb({ userId, userName, userRole = 'freelancer', message, conversationId = null }) {
+  const db = getDbPool();
+  const trimmed = (message || '').trim();
+  const convId = userId ? await resolveAiConversationId(userId, conversationId) : null;
+
+  if (convId) {
+    await db.query(
+      `INSERT INTO ai_messages (conversation_id, role, content, created_at) VALUES ($1, 'user', $2, NOW())`,
+      [convId, trimmed]
+    );
+  }
+
+  // Gather live DB context (confidentiality strictly respected by fetchProjectsFromDb!)
+  const [projects, notifications, freelancers, appliedProposals, profileRes] = await Promise.all([
+    fetchProjectsFromDb(userRole === 'freelancer' && userId ? { freelancerId: userId } : {}).catch(() => []),
+    userId ? fetchNotificationsFromDb(userId).catch(() => []) : Promise.resolve([]),
+    userRole === 'client' ? fetchFreelancersFromDb().catch(() => []) : Promise.resolve([]),
+    userId && userRole !== 'client' ? fetchProposalsFromDb(userId).catch(() => []) : Promise.resolve([]),
+    userId
+      ? db.query(`SELECT title, skills, hourly_rate, location FROM profiles WHERE user_id = $1 LIMIT 1`, [parseInt(userId)]).catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] }),
+  ]);
+
+  const profile = profileRes?.rows?.[0] || null;
+  let replyText = null;
+  let suggestedProjects = [];
+
+  const geminiKey = readLocalGeminiKey();
+  if (geminiKey && geminiKey.length > 10) {
+    for (const modelName of ['gemini-flash-lite-latest', 'gemini-flash-latest']) {
+      try {
+        const compactProjects = projects.slice(0, 10).map(p => ({
+          id: p.id,
+          title: p.title,
+          budget: formatBudgetShort(p),
+          experienceLevel: p.experienceLevel,
+          duration: p.estimatedDuration,
+          skills: p.skills,
+          client: p.client?.companyVisibility === 'public' ? p.client.companyName : p.client?.displayName,
+          clientType: p.client?.companyVisibility,
+        }));
+        const compactApplied = appliedProposals.map(a => ({
+          id: a.projectId,
+          title: a.projectTitle,
+          bid: `$${a.bidAmount}`,
+          status: a.status,
+          client: a.clientName,
+        }));
+        const systemContext = `You are Freelance Marketplace AI Assistant helping ${userName || 'a user'} (role: ${userRole}). Answer concisely using ONLY this real database context. Never invent companies, ratings, or jobs. Note: the UI renders interactive proposal buttons directly below your reply whenever open projects are relevant.\nOpen unapplied projects: ${JSON.stringify(compactProjects)}\nJobs this user ALREADY applied to: ${JSON.stringify(compactApplied)}\nUnread notifications: ${notifications.filter(n => !n.isRead).length}`;
+
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: `${systemContext}\n\nUser: ${trimmed}` }] }],
+            }),
+          }
+        );
+        if (resp.ok) {
+          const json = await resp.json();
+          const candidateText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (candidateText) {
+            replyText = candidateText.trim();
+            break;
+          }
+        }
+      } catch (err) {
+        console.error(`Gemini API (${modelName}) fallback:`, err?.message);
+      }
+    }
+  }
+
+  if (!replyText) {
+    const smart = buildSmartMarketplaceReply({
+      prompt: trimmed,
+      userName,
+      userRole,
+      profile,
+      projects,
+      notifications,
+      freelancers,
+      appliedProposals,
+    });
+    replyText = smart.reply;
+    suggestedProjects = smart.suggestedProjects;
+  } else {
+    const lower = trimmed.toLowerCase();
+    if (lower.includes('applied') || lower.includes('my proposals') || lower.includes('my applications')) {
+      suggestedProjects = appliedProposals.map(a => ({
+        id: a.projectId,
+        title: a.projectTitle,
+        budget: a.bidAmount,
+        budgetType: (a.type || '').toLowerCase() === 'hourly' ? 'hourly' : 'fixed',
+        client: { companyVisibility: 'public', companyName: a.clientName, displayName: a.clientName },
+        alreadyApplied: true,
+      }));
+    } else if (
+      lower.includes('project') ||
+      lower.includes('job') ||
+      lower.includes('apply') ||
+      lower.includes('proposal') ||
+      lower.includes('fixed') ||
+      lower.includes('hourly') ||
+      lower.includes('recommend')
+    ) {
+      suggestedProjects = matchProjectsForPrompt(trimmed, projects, profile);
+    }
+  }
+
+  let savedAssistant = null;
+  if (convId) {
+    const ins = await db.query(
+      `INSERT INTO ai_messages (conversation_id, role, content, created_at)
+       VALUES ($1, 'assistant', $2, NOW())
+       RETURNING id, role, content, created_at`,
+      [convId, replyText]
+    );
+    savedAssistant = ins.rows[0];
+  }
+
+  return {
+    id: savedAssistant?.id || Date.now(),
+    conversationId: convId,
+    role: 'assistant',
+    content: replyText,
+    createdAt: savedAssistant?.created_at
+      ? new Date(savedAssistant.created_at).toISOString()
+      : new Date().toISOString(),
+    suggestedProjects: suggestedProjects.map(p => ({
+      id: p.id,
+      title: p.title,
+      budget: p.budget,
+      budgetType: p.budgetType,
+      budgetText: formatBudgetShort(p),
+      experienceLevel: p.experienceLevel,
+      estimatedDuration: p.estimatedDuration,
+      skills: p.skills || [],
+      alreadyApplied: Boolean(p.alreadyApplied),
+      clientLabel:
+        p.client?.companyVisibility === 'public' && p.client?.companyName
+          ? p.client.companyName
+          : p.client?.displayName || 'Client',
+    })),
+  };
+}
+
+export async function updateUserSettingsInDb(userId, payload = {}) {
+  const db = getDbPool();
+  const uid = parseInt(userId);
+  if (isNaN(uid)) throw new Error('Invalid user ID');
+
+  if (payload.name && payload.name.trim()) {
+    await db.query(`UPDATE users SET name = $1, updated_at = NOW() WHERE id = $2`, [
+      payload.name.trim(),
+      uid,
+    ]);
+  }
+
+  // Ensure profile exists
+  const existing = await db.query(`SELECT id FROM profiles WHERE user_id = $1 LIMIT 1`, [uid]);
+  if (existing.rows.length === 0) {
+    await db.query(`INSERT INTO profiles (user_id) VALUES ($1)`, [uid]);
+  }
+
+  const allowedFields = {
+    title: payload.title,
+    bio: payload.bio,
+    location: payload.location,
+    hourly_rate: payload.hourly_rate !== undefined && payload.hourly_rate !== '' ? parseFloat(payload.hourly_rate) : undefined,
+    experience_years: payload.experience_years !== undefined && payload.experience_years !== '' ? parseInt(payload.experience_years, 10) : undefined,
+    availability: payload.availability,
+    expected_hours: payload.expected_hours,
+    portfolio_url: payload.portfolio_url,
+    github_url: payload.github_url,
+    linkedin_url: payload.linkedin_url,
+    skills: Array.isArray(payload.skills) ? payload.skills : undefined,
+    client_type: payload.client_type,
+    company_name: payload.client_type === 'Individual' ? null : payload.company_name,
+    is_company_public: typeof payload.is_company_public === 'boolean' ? payload.is_company_public : undefined,
+    industry: payload.industry,
+    website: payload.website,
+    company_description: payload.company_description,
+    communication_pref: payload.communication_pref,
+  };
+
+  const sets = [];
+  const params = [];
+  for (const [col, val] of Object.entries(allowedFields)) {
+    if (val !== undefined) {
+      params.push(val === '' ? null : val);
+      sets.push(`${col} = $${params.length}`);
+    }
+  }
+
+  if (sets.length > 0) {
+    params.push(uid);
+    await db.query(`UPDATE profiles SET ${sets.join(', ')} WHERE user_id = $${params.length}`, params);
+  }
+
+  return { success: true, message: 'Settings saved' };
+}
+
+export async function createProjectInDb(payload = {}) {
+  const db = getDbPool();
+  const clientId = parseInt(payload.client_id);
+  if (isNaN(clientId)) throw new Error('Valid client_id is required');
+  if (!payload.title?.trim()) throw new Error('Project title is required');
+  if (!payload.description?.trim()) throw new Error('Project description is required');
+
+  const budgetType = payload.budget_type === 'hourly' ? 'hourly' : 'fixed';
+  const hourlyMin = payload.hourly_min != null && payload.hourly_min !== '' ? parseFloat(payload.hourly_min) : null;
+  const hourlyMax = payload.hourly_max != null && payload.hourly_max !== '' ? parseFloat(payload.hourly_max) : null;
+  let budget = payload.budget != null && payload.budget !== '' ? parseFloat(payload.budget) : 0;
+  if (budgetType === 'hourly' && (!budget || isNaN(budget))) {
+    budget = hourlyMax || hourlyMin || 50;
+  }
+  if (!budget || isNaN(budget)) throw new Error('Valid project budget is required');
+
+  const skills = Array.isArray(payload.skills)
+    ? payload.skills.map(s => String(s).trim()).filter(Boolean)
+    : typeof payload.skills === 'string'
+    ? payload.skills.split(',').map(s => s.trim()).filter(Boolean)
+    : [];
+
+  const ins = await db.query(
+    `INSERT INTO projects (
+       client_id, title, description, category, budget, budget_type,
+       hourly_min, hourly_max, experience_level, estimated_duration,
+       skills, is_company_confidential, deadline, status, created_at, updated_at
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'open', NOW(), NOW())
+     RETURNING id`,
+    [
+      clientId,
+      payload.title.trim(),
+      payload.description.trim(),
+      payload.category || 'Full-Stack Web',
+      budget,
+      budgetType,
+      hourlyMin,
+      hourlyMax,
+      payload.experience_level || 'Intermediate',
+      payload.estimated_duration || '1 to 3 months',
+      skills,
+      Boolean(payload.is_company_confidential),
+      payload.deadline || null,
+    ]
+  );
+
+  return fetchProjectByIdFromDb(ins.rows[0].id);
+}
+
+export async function updateProjectStatusInDb(projectId, clientId, status) {
+  const db = getDbPool();
+  const pid = parseInt(projectId);
+  const cid = parseInt(clientId);
+  const allowed = ['open', 'in_progress', 'completed', 'cancelled'];
+  if (isNaN(pid) || isNaN(cid)) throw new Error('Invalid project or client ID');
+  if (!allowed.includes(status)) throw new Error('Invalid project status');
+
+  const upd = await db.query(
+    `UPDATE projects SET status = $1, updated_at = NOW() WHERE id = $2 AND client_id = $3 RETURNING id`,
+    [status, pid, cid]
+  );
+  if (!upd.rows.length) throw new Error('Project not found or unauthorized');
+  return fetchProjectByIdFromDb(pid);
+}
+
+export async function fetchClientWorkspaceFromDb(clientId) {
+  const db = getDbPool();
+  const cid = parseInt(clientId);
+  if (isNaN(cid)) throw new Error('Valid client ID is required');
+
+  const [
+    userRes,
+    projects,
+    proposalsRes,
+    contractsRes,
+    milestonesRes,
+    paymentsRes,
+  ] = await Promise.all([
+    db.query(
+      `SELECT u.id, u.name, u.email, u.role, u.is_verified, u.email_verified_at, u.created_at,
+              pr.profile_image, pr.location, pr.country, pr.client_type, pr.company_name,
+              pr.is_company_public, pr.industry, pr.company_size, pr.website,
+              pr.company_description, pr.communication_pref
+       FROM users u
+       LEFT JOIN profiles pr ON pr.user_id = u.id
+       WHERE u.id = $1 LIMIT 1`,
+      [cid]
+    ),
+    fetchProjectsFromDb({ clientId: cid, includeAllStatuses: true }),
+    db.query(
+      `SELECT prop.id, prop.freelancer_id, prop.project_id, prop.cover_letter,
+              prop.proposed_price, prop.estimated_delivery, prop.status, prop.created_at,
+              p.title as project_title, p.budget as project_budget, p.budget_type as project_budget_type,
+              p.category as project_category, p.status as project_status,
+              u.name as freelancer_name, u.email as freelancer_email, u.is_verified as freelancer_verified,
+              pr.title as freelancer_title, pr.profile_image as freelancer_avatar,
+              pr.hourly_rate as freelancer_hourly_rate, pr.skills as freelancer_skills,
+              pr.location as freelancer_location
+       FROM proposals prop
+       JOIN projects p ON prop.project_id = p.id
+       JOIN users u ON prop.freelancer_id = u.id
+       LEFT JOIN profiles pr ON pr.user_id = u.id
+       WHERE p.client_id = $1
+       ORDER BY prop.created_at DESC, prop.id DESC`,
+      [cid]
+    ),
+    db.query(
+      `SELECT c.id, c.client_id, c.freelancer_id, c.project_id, c.proposal_id,
+              c.status, c.start_date, c.expected_completion_date,
+              p.title as project_title, p.category as project_category, p.budget as project_budget,
+              prop.proposed_price, prop.estimated_delivery,
+              u.name as freelancer_name, u.email as freelancer_email,
+              pr.title as freelancer_title, pr.profile_image as freelancer_avatar,
+              (SELECT COUNT(*) FROM milestones m WHERE m.contract_id = c.id) as milestone_count,
+              (SELECT COUNT(*) FROM milestones m WHERE m.contract_id = c.id AND m.status = 'paid') as paid_milestone_count,
+              (SELECT COALESCE(SUM(m.amount), 0) FROM milestones m WHERE m.contract_id = c.id) as total_contract_value,
+              (SELECT COALESCE(SUM(m.amount), 0) FROM milestones m WHERE m.contract_id = c.id AND m.status = 'paid') as paid_value
+       FROM contracts c
+       JOIN projects p ON c.project_id = p.id
+       JOIN users u ON c.freelancer_id = u.id
+       LEFT JOIN profiles pr ON pr.user_id = u.id
+       LEFT JOIN proposals prop ON c.proposal_id = prop.id
+       WHERE c.client_id = $1
+       ORDER BY c.start_date DESC, c.id DESC`,
+      [cid]
+    ),
+    db.query(
+      `SELECT m.id, m.contract_id, m.title, m.description, m.amount,
+              m.deadline, m.status, m.submitted_at, m.approved_at,
+              p.id as project_id, p.title as project_title,
+              u.id as freelancer_id, u.name as freelancer_name, pr.profile_image as freelancer_avatar
+       FROM milestones m
+       JOIN contracts c ON m.contract_id = c.id
+       JOIN projects p ON c.project_id = p.id
+       JOIN users u ON c.freelancer_id = u.id
+       LEFT JOIN profiles pr ON pr.user_id = u.id
+       WHERE c.client_id = $1
+       ORDER BY m.id DESC`,
+      [cid]
+    ),
+    db.query(
+      `SELECT pay.id, pay.contract_id, pay.milestone_id, pay.amount, pay.currency,
+              pay.provider, pay.provider_tx_id, pay.status, pay.created_at,
+              m.title as milestone_title,
+              p.id as project_id, p.title as project_title,
+              u.name as freelancer_name
+       FROM payments pay
+       JOIN contracts c ON pay.contract_id = c.id
+       LEFT JOIN milestones m ON pay.milestone_id = m.id
+       JOIN projects p ON c.project_id = p.id
+       JOIN users u ON c.freelancer_id = u.id
+       WHERE c.client_id = $1
+       ORDER BY pay.created_at DESC, pay.id DESC`,
+      [cid]
+    ),
+  ]);
+
+  const u = userRes.rows[0] || {};
+
+  const proposals = proposalsRes.rows.map(r => {
+    let skills = [];
+    if (Array.isArray(r.freelancer_skills)) skills = r.freelancer_skills.filter(Boolean);
+    else if (typeof r.freelancer_skills === 'string') {
+      skills = r.freelancer_skills.replace(/[{}"']/g, '').split(',').map(s => s.trim()).filter(Boolean);
+    }
+    return {
+      id: r.id,
+      projectId: r.project_id,
+      projectTitle: r.project_title,
+      projectBudget: Number(r.project_budget || 0),
+      projectBudgetType: r.project_budget_type || 'fixed',
+      projectCategory: r.project_category || 'General',
+      projectStatus: r.project_status || 'open',
+      freelancerId: r.freelancer_id,
+      freelancerName: r.freelancer_name || 'Freelancer',
+      freelancerEmail: r.freelancer_email || '',
+      freelancerVerified: Boolean(r.freelancer_verified),
+      freelancerTitle: r.freelancer_title || 'Independent Specialist',
+      freelancerAvatar: r.freelancer_avatar || null,
+      freelancerHourlyRate: r.freelancer_hourly_rate != null ? Number(r.freelancer_hourly_rate) : null,
+      freelancerLocation: r.freelancer_location || null,
+      freelancerSkills: skills,
+      coverLetter: r.cover_letter || '',
+      proposedPrice: Number(r.proposed_price || 0),
+      estimatedDelivery: r.estimated_delivery || '',
+      status: r.status || 'pending',
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+    };
+  });
+
+  const contracts = contractsRes.rows.map(r => ({
+    id: r.id,
+    clientId: r.client_id,
+    freelancerId: r.freelancer_id,
+    freelancerName: r.freelancer_name || 'Freelancer',
+    freelancerEmail: r.freelancer_email || '',
+    freelancerTitle: r.freelancer_title || 'Specialist',
+    freelancerAvatar: r.freelancer_avatar || null,
+    projectId: r.project_id,
+    projectTitle: r.project_title,
+    projectCategory: r.project_category || 'General',
+    projectBudget: Number(r.project_budget || 0),
+    proposalId: r.proposal_id,
+    agreedAmount: Number(r.proposed_price || r.total_contract_value || r.project_budget || 0),
+    estimatedDelivery: r.estimated_delivery || null,
+    status: r.status || 'active',
+    milestoneCount: Number(r.milestone_count || 0),
+    paidMilestoneCount: Number(r.paid_milestone_count || 0),
+    paidValue: Number(r.paid_value || 0),
+    startDate: r.start_date ? new Date(r.start_date).toISOString() : new Date().toISOString(),
+    expectedCompletionDate: r.expected_completion_date ? new Date(r.expected_completion_date).toISOString() : null,
+  }));
+
+  const milestones = milestonesRes.rows.map(r => ({
+    id: r.id,
+    contractId: r.contract_id,
+    projectId: r.project_id,
+    projectTitle: r.project_title,
+    freelancerId: r.freelancer_id,
+    freelancerName: r.freelancer_name || 'Freelancer',
+    freelancerAvatar: r.freelancer_avatar || null,
+    title: r.title,
+    description: r.description,
+    amount: Number(r.amount || 0),
+    deadline: r.deadline ? new Date(r.deadline).toISOString() : null,
+    status: r.status || 'pending',
+    submittedAt: r.submitted_at ? new Date(r.submitted_at).toISOString() : null,
+    approvedAt: r.approved_at ? new Date(r.approved_at).toISOString() : null,
+  }));
+
+  const payments = paymentsRes.rows.map(r => ({
+    id: r.id,
+    contractId: r.contract_id,
+    milestoneId: r.milestone_id,
+    milestoneTitle: r.milestone_title || 'Contract Payment',
+    projectId: r.project_id,
+    projectTitle: r.project_title,
+    freelancerName: r.freelancer_name || 'Freelancer',
+    amount: Number(r.amount || 0),
+    currency: r.currency || 'USD',
+    provider: r.provider || 'escrow',
+    transactionId: r.provider_tx_id || `TX-${r.id}`,
+    status: r.status || 'pending',
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+  }));
+
+  const totalSpent = payments
+    .filter(p => p.status === 'completed')
+    .reduce((sum, p) => sum + p.amount, 0);
+
+  const pendingEscrow = milestones
+    .filter(m => m.status !== 'paid')
+    .reduce((sum, m) => sum + m.amount, 0);
+
+  return {
+    profile: {
+      id: u.id || cid,
+      name: u.name || 'Client',
+      email: u.email || '',
+      isVerified: Boolean(u.is_verified || u.email_verified_at),
+      avatar: u.profile_image || null,
+      location: u.location || u.country || null,
+      clientType: u.client_type || (u.company_name ? 'Company' : 'Individual'),
+      companyName: u.company_name || null,
+      isCompanyPublic: u.is_company_public !== false,
+      industry: u.industry || null,
+      companySize: u.company_size || null,
+      website: u.website || null,
+      companyDescription: u.company_description || null,
+      communicationPref: u.communication_pref || null,
+      memberSince: u.created_at ? new Date(u.created_at).toISOString() : null,
+    },
+    stats: {
+      totalProjects: projects.length,
+      openProjects: projects.filter(p => p.status === 'open').length,
+      inProgressProjects: projects.filter(p => p.status === 'in_progress').length,
+      completedProjects: projects.filter(p => p.status === 'completed').length,
+      totalProposals: proposals.length,
+      pendingProposals: proposals.filter(p => p.status === 'pending').length,
+      activeContracts: contracts.filter(c => c.status === 'active').length,
+      completedContracts: contracts.filter(c => c.status === 'completed').length,
+      pendingMilestones: milestones.filter(m => m.status !== 'paid').length,
+      totalSpent,
+      pendingEscrow,
+    },
+    projects,
+    proposals,
+    contracts,
+    milestones,
+    payments,
+  };
+}
+
+export async function respondToProposalInDb(proposalId, clientId, action) {
+  const db = getDbPool();
+  const propId = parseInt(proposalId);
+  const cid = parseInt(clientId);
+  if (isNaN(propId) || isNaN(cid)) throw new Error('Invalid proposal or client ID');
+  if (!['accepted', 'rejected'].includes(action)) throw new Error('Invalid action');
+
+  const check = await db.query(
+    `SELECT prop.id, prop.freelancer_id, prop.project_id, prop.proposed_price,
+            prop.estimated_delivery, prop.status, p.title as project_title, p.client_id
+     FROM proposals prop
+     JOIN projects p ON prop.project_id = p.id
+     WHERE prop.id = $1 AND p.client_id = $2
+     LIMIT 1`,
+    [propId, cid]
+  );
+  if (!check.rows.length) throw new Error('Proposal not found or unauthorized');
+  const row = check.rows[0];
+
+  await db.query(`UPDATE proposals SET status = $1 WHERE id = $2`, [action, propId]);
+
+  let contractId = null;
+  if (action === 'accepted') {
+    const existingContract = await db.query(
+      `SELECT id FROM contracts WHERE proposal_id = $1 LIMIT 1`,
+      [propId]
+    );
+    if (existingContract.rows.length) {
+      contractId = existingContract.rows[0].id;
+    } else {
+      const insContract = await db.query(
+        `INSERT INTO contracts (client_id, freelancer_id, project_id, proposal_id, status, start_date)
+         VALUES ($1, $2, $3, $4, 'active', NOW())
+         RETURNING id`,
+        [cid, row.freelancer_id, row.project_id, propId]
+      );
+      contractId = insContract.rows[0].id;
+
+      await db.query(
+        `INSERT INTO milestones (contract_id, title, description, amount, status)
+         VALUES ($1, $2, $3, $4, 'pending')`,
+        [
+          contractId,
+          `Project Delivery — ${row.project_title}`,
+          `Agreed scope (${row.estimated_delivery || 'Standard timeline'})`,
+          Number(row.proposed_price || 0),
+        ]
+      );
+    }
+
+    await db.query(
+      `UPDATE projects SET status = 'in_progress', updated_at = NOW() WHERE id = $1 AND status = 'open'`,
+      [row.project_id]
+    );
+
+    await db.query(
+      `INSERT INTO notifications (user_id, title, content, type, is_read, created_at)
+       VALUES ($1, $2, $3, 'proposal', false, NOW())`,
+      [
+        row.freelancer_id,
+        'Proposal Accepted!',
+        `Your proposal for "${row.project_title}" was accepted and an active contract has been created.`,
+      ]
+    );
+  } else {
+    await db.query(
+      `INSERT INTO notifications (user_id, title, content, type, is_read, created_at)
+       VALUES ($1, $2, $3, 'proposal', false, NOW())`,
+      [
+        row.freelancer_id,
+        'Proposal Update',
+        `Your proposal for "${row.project_title}" was not selected for this engagement.`,
+      ]
+    );
+  }
+
+  return { success: true, status: action, contractId };
+}
+
+export async function createMilestoneInDb({ contractId, clientId, title, description, amount, deadline }) {
+  const db = getDbPool();
+  const cId = parseInt(contractId);
+  const uid = parseInt(clientId);
+  const amt = parseFloat(amount);
+  if (isNaN(cId) || isNaN(uid) || !title?.trim() || isNaN(amt) || amt <= 0) {
+    throw new Error('Contract, title, and valid positive amount are required');
+  }
+
+  const check = await db.query(
+    `SELECT id FROM contracts WHERE id = $1 AND client_id = $2 LIMIT 1`,
+    [cId, uid]
+  );
+  if (!check.rows.length) throw new Error('Contract not found or unauthorized');
+
+  const ins = await db.query(
+    `INSERT INTO milestones (contract_id, title, description, amount, deadline, status)
+     VALUES ($1, $2, $3, $4, $5, 'pending')
+     RETURNING *`,
+    [cId, title.trim(), (description || '').trim() || 'Deliverable milestone', amt, deadline || null]
+  );
+  return ins.rows[0];
+}
+
+export async function approveMilestoneInDb(milestoneId, clientId) {
+  const db = getDbPool();
+  const mid = parseInt(milestoneId);
+  const cid = parseInt(clientId);
+  if (isNaN(mid) || isNaN(cid)) throw new Error('Invalid milestone or client ID');
+
+  const check = await db.query(
+    `SELECT m.id, m.contract_id, m.title, m.amount, m.status,
+            c.freelancer_id, p.title as project_title
+     FROM milestones m
+     JOIN contracts c ON m.contract_id = c.id
+     JOIN projects p ON c.project_id = p.id
+     WHERE m.id = $1 AND c.client_id = $2
+     LIMIT 1`,
+    [mid, cid]
+  );
+  if (!check.rows.length) throw new Error('Milestone not found or unauthorized');
+  const row = check.rows[0];
+
+  if (row.status === 'paid') {
+    return { success: true, alreadyPaid: true };
+  }
+
+  await db.query(
+    `UPDATE milestones SET status = 'paid', approved_at = NOW() WHERE id = $1`,
+    [mid]
+  );
+
+  const txId = `ESCROW-${mid}-${Date.now().toString(36).toUpperCase()}`;
+  const payRes = await db.query(
+    `INSERT INTO payments (contract_id, milestone_id, amount, currency, provider, provider_tx_id, status, created_at)
+     VALUES ($1, $2, $3, 'USD', 'escrow', $4, 'completed', NOW())
+     RETURNING id, provider_tx_id, amount, status, created_at`,
+    [row.contract_id, mid, Number(row.amount || 0), txId]
+  );
+
+  await db.query(
+    `INSERT INTO notifications (user_id, title, content, type, is_read, created_at)
+     VALUES ($1, $2, $3, 'payment', false, NOW())`,
+    [
+      row.freelancer_id,
+      'Milestone Payment Released',
+      `$${Number(row.amount || 0).toLocaleString()} released for "${row.title}" (${row.project_title}).`,
+    ]
+  );
+
+  return { success: true, payment: payRes.rows[0] };
+}
+
+export async function completeContractInDb(contractId, clientId) {
+  const db = getDbPool();
+  const cId = parseInt(contractId);
+  const uid = parseInt(clientId);
+  if (isNaN(cId) || isNaN(uid)) throw new Error('Invalid contract or client ID');
+
+  const upd = await db.query(
+    `UPDATE contracts SET status = 'completed' WHERE id = $1 AND client_id = $2 RETURNING project_id`,
+    [cId, uid]
+  );
+  if (!upd.rows.length) throw new Error('Contract not found or unauthorized');
+
+  await db.query(
+    `UPDATE projects SET status = 'completed', updated_at = NOW() WHERE id = $1 AND client_id = $2`,
+    [upd.rows[0].project_id, uid]
+  );
+
+  return { success: true };
+}

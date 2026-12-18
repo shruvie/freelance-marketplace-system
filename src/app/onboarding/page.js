@@ -24,6 +24,8 @@ const SKILLS_LIST = [
 
 export default function Onboarding() {
   const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [savingStep, setSavingStep] = useState(false);
   const [step, setStep] = useState(1);
   const [userRole, setUserRole] = useState('freelancer'); // Default, will fetch
   const totalSteps = 7;
@@ -54,6 +56,7 @@ export default function Onboarding() {
     timezone: '',
     client_type: '',
     company_name: '',
+    is_company_public: true,
     industry: '',
     company_size: '',
     website: '',
@@ -77,72 +80,277 @@ export default function Onboarding() {
   const [skillInput, setSkillInput] = useState('');
   const [showSkillSuggestions, setShowSkillSuggestions] = useState(false);
 
+  const handlePhotoUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      if (file.size > 5 * 1024 * 1024) {
+        toast.error('Image size must be less than 5MB');
+        return;
+      }
+      setFormData(prev => ({
+        ...prev,
+        profile_picture: file,
+        profile_picture_preview: URL.createObjectURL(file)
+      }));
+    }
+  };
+
+  const handleLocationChange = (e) => {
+    const value = e.target.value;
+    setFormData(prev => ({ ...prev, location: value }));
+    setShowLocationSuggestions(true);
+
+    if (locationTimeout) {
+      clearTimeout(locationTimeout);
+    }
+
+    if (!value || value.trim().length < 2) {
+      setLocationSuggestions([]);
+      return;
+    }
+
+    const timeout = setTimeout(async () => {
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(value)}&limit=5`);
+        if (res.ok) {
+          const data = await res.json();
+          setLocationSuggestions(Array.isArray(data) ? data : []);
+        }
+      } catch (_) {
+        setLocationSuggestions([]);
+      }
+    }, 350);
+
+    setLocationTimeout(timeout);
+  };
+
+  const selectLocation = (displayName) => {
+    setFormData(prev => ({ ...prev, location: displayName }));
+    setShowLocationSuggestions(false);
+  };
+
   useEffect(() => {
-    api.auth.me().then(data => {
+    let mounted = true;
+    api.auth.me().then(async (data) => {
+      if (!mounted) return;
       if (data && data.role) {
         setUserRole(data.role.toLowerCase());
-        if (data.profile) {
-          // If the profile already exists, they have completed onboarding. Redirect them.
+        
+        // 1. If user already completed onboarding, redirect to dashboard directly
+        if (data.onboarding_status === 'COMPLETED') {
           if (data.role.toLowerCase() === 'client') {
             window.location.href = '/client/find-freelancers';
           } else {
             window.location.href = '/freelancer/find-projects';
           }
+          return;
         }
+
+        // 2. If NOT_STARTED, initiate onboarding on backend
+        if (data.onboarding_status === 'NOT_STARTED') {
+          try {
+            await api.users.startOnboarding();
+          } catch (_) {}
+        }
+
+        // 3. Restore persisted progress and prefill form data
+        if (data.onboarding_step && data.onboarding_step >= 1) {
+          setStep(Math.min(data.onboarding_step, totalSteps));
+        }
+
+        if (data.profile) {
+          setFormData(prev => ({
+            ...prev,
+            profile_picture_preview: data.profile.profile_image || prev.profile_picture_preview,
+            location: data.profile.location || '',
+            // Freelancer
+            title: data.profile.title || '',
+            bio: data.profile.bio || '',
+            experience_years: data.profile.experience_years ? String(data.profile.experience_years) : '',
+            employment_status: data.profile.employment_status || '',
+            portfolio_url: data.profile.portfolio_url || '',
+            linkedin_url: data.profile.linkedin_url || '',
+            github_url: data.profile.github_url || '',
+            skills: data.profile.skills || [],
+            services_offered: data.profile.services_offered || '',
+            preferred_project_type: data.profile.preferred_project_type || '',
+            min_budget: data.profile.min_budget ? String(data.profile.min_budget) : '',
+            hourly_rate: data.profile.hourly_rate ? String(data.profile.hourly_rate) : '',
+            availability: data.profile.availability || '',
+            expected_hours: data.profile.expected_hours || '',
+            // Client
+            phone: data.profile.phone || '',
+            timezone: data.profile.timezone || '',
+            client_type: data.profile.client_type || '',
+            company_name: data.profile.company_name || '',
+            is_company_public: data.profile.is_company_public !== false,
+            industry: data.profile.industry || '',
+            company_size: data.profile.company_size || '',
+            website: data.profile.website || '',
+            company_description: data.profile.company_description || '',
+            hiring_services: data.profile.services_offered || '',
+            project_duration: data.profile.project_duration || '',
+            freelancers_needed: data.profile.freelancers_needed ? String(data.profile.freelancers_needed) : '',
+            preferred_experience_level: data.profile.preferred_experience_level || '',
+            freelancer_location_pref: data.profile.freelancer_location_pref || '',
+            communication_pref: data.profile.communication_pref || '',
+            country: data.profile.country || '',
+            currency: data.profile.currency || '',
+            payment_method: data.profile.payment_method || ''
+          }));
+        }
+
+        setInitialLoading(false);
       }
     }).catch(err => {
       // If not logged in, redirect to login
       window.location.href = '/login';
     });
+
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  const handleNext = () => setStep(prev => Math.min(prev + 1, totalSteps));
+  const getStepData = (currentStep) => {
+    if (userRole === 'client') {
+      switch (currentStep) {
+        case 1:
+          return { location: formData.location, phone: formData.phone, timezone: formData.timezone };
+        case 2:
+          return { client_type: formData.client_type };
+        case 3:
+          return {
+            company_name: formData.client_type === 'Individual' ? null : (formData.company_name || null),
+            is_company_public: formData.is_company_public,
+            industry: formData.industry,
+            company_size: formData.company_size,
+            website: formData.website,
+            company_description: formData.company_description
+          };
+        case 4:
+          return { services_offered: formData.hiring_services || formData.services_offered };
+        case 5:
+          return {
+            project_duration: formData.project_duration,
+            freelancers_needed: formData.freelancers_needed ? parseInt(formData.freelancers_needed, 10) : null
+          };
+        case 6:
+          return {
+            preferred_experience_level: formData.preferred_experience_level,
+            freelancer_location_pref: formData.freelancer_location_pref,
+            communication_pref: formData.communication_pref
+          };
+        case 7:
+          return {
+            country: formData.country,
+            currency: formData.currency,
+            payment_method: formData.payment_method
+          };
+        default:
+          return {};
+      }
+    } else {
+      switch (currentStep) {
+        case 1:
+          return { location: formData.location };
+        case 2:
+          return { title: formData.title, bio: formData.bio };
+        case 3:
+          return { portfolio_url: formData.portfolio_url, linkedin_url: formData.linkedin_url, github_url: formData.github_url };
+        case 4:
+          return { skills: formData.skills };
+        case 5:
+          return { services_offered: formData.services_offered, preferred_project_type: formData.preferred_project_type };
+        case 6:
+          return {
+            min_budget: formData.min_budget ? parseFloat(formData.min_budget) : null,
+            hourly_rate: formData.hourly_rate ? parseFloat(formData.hourly_rate) : null,
+            availability: formData.availability,
+            expected_hours: formData.expected_hours
+          };
+        case 7:
+          return {
+            experience_years: formData.experience_years ? parseInt(formData.experience_years, 10) : null,
+            employment_status: formData.employment_status
+          };
+        default:
+          return {};
+      }
+    }
+  };
+
+  const validateStep = (currentStep) => {
+    if (userRole === 'client') {
+      if (currentStep === 1 && !formData.location.trim()) {
+        toast.error('Please enter your location.');
+        return false;
+      }
+      if (currentStep === 3 && !formData.company_name.trim() && !formData.client_type) {
+        toast.error('Please provide a company name or client type.');
+        return false;
+      }
+    } else {
+      if (currentStep === 1 && !formData.location.trim()) {
+        toast.error('Please enter your location.');
+        return false;
+      }
+      if (currentStep === 2 && !formData.title.trim()) {
+        toast.error('Please enter your professional title.');
+        return false;
+      }
+      if (currentStep === 4 && (!formData.skills || formData.skills.length === 0)) {
+        toast.error('Please select at least one skill.');
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const handleNext = async () => {
+    if (savingStep) return;
+    if (!validateStep(step)) return;
+
+    setSavingStep(true);
+    try {
+      // 1. Upload photo if newly selected file
+      if (formData.profile_picture instanceof File) {
+        await api.users.updateProfile({ profile_picture: formData.profile_picture });
+      }
+
+      // 2. Persist step data to backend
+      const stepData = getStepData(step);
+      await api.users.saveOnboardingStep({ step, ...stepData });
+
+      // 3. Advance to next step only after confirmation
+      setStep(prev => Math.min(prev + 1, totalSteps));
+    } catch (err) {
+      toast.error(err.message || 'Failed to save progress. Please try again.');
+    } finally {
+      setSavingStep(false);
+    }
+  };
+
   const handleBack = () => setStep(prev => Math.max(prev - 1, 1));
 
-  const fetchLocations = async (query) => {
-    if (!query) {
-      setLocationSuggestions([]);
-      return;
-    }
-    try {
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=5`);
-      const data = await res.json();
-      setLocationSuggestions(data);
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const handleLocationChange = (e) => {
-    const val = e.target.value;
-    setFormData({ ...formData, location: val });
-    setShowLocationSuggestions(true);
-
-    if (locationTimeout) clearTimeout(locationTimeout);
-
-    const newTimeout = setTimeout(() => {
-      fetchLocations(val);
-    }, 500);
-    setLocationTimeout(newTimeout);
-  };
-
-  const selectLocation = (locationName) => {
-    setFormData({ ...formData, location: locationName });
-    setShowLocationSuggestions(false);
-  };
-
-  const handlePhotoUpload = (e) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      const url = URL.createObjectURL(file);
-      setFormData({ ...formData, profile_picture: file, profile_picture_preview: url });
-    }
-  };
-
   const handleSubmit = async () => {
+    if (loading || savingStep) return;
+    if (!validateStep(step)) return;
+
     setLoading(true);
     try {
-      await api.users.updateProfile(formData);
+      // 1. Upload photo if newly selected
+      if (formData.profile_picture instanceof File) {
+        await api.users.updateProfile({ profile_picture: formData.profile_picture });
+      }
+
+      // 2. Save final step data
+      const finalData = getStepData(7);
+      await api.users.saveOnboardingStep({ step: 7, ...finalData });
+
+      // 3. Trigger server-side validation & completion transition
+      await api.users.completeOnboarding();
+
       toast.success('Onboarding complete!');
       setTimeout(() => {
         if (userRole === 'client') {
@@ -150,11 +358,12 @@ export default function Onboarding() {
         } else {
           window.location.href = '/freelancer/find-projects';
         }
-      }, 1000);
+      }, 800);
     } catch (err) {
-      toast.error(err.message || 'Failed to save profile');
+      toast.error(err.message || 'Failed to complete profile. Please verify all required fields.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   // ---------------------------------------------------------
@@ -640,13 +849,27 @@ export default function Onboarding() {
         return (
           <div className="space-y-6">
             <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Company Name</label>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">
+                {formData.client_type === 'Individual' ? 'Company Name (Optional)' : 'Company Name'}
+              </label>
               <input
                 type="text"
                 value={formData.company_name}
                 onChange={(e) => setFormData({ ...formData, company_name: e.target.value })}
+                placeholder={formData.client_type === 'Individual' ? 'Leave blank for individual profile' : 'e.g. Acme Technologies'}
                 className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
               />
+              {formData.client_type !== 'Individual' && (
+                <label className="flex items-center gap-2 mt-2.5 text-xs text-gray-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={!formData.is_company_public}
+                    onChange={(e) => setFormData({ ...formData, is_company_public: !e.target.checked })}
+                    className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  Keep company name confidential on public job listings
+                </label>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-4">
@@ -804,6 +1027,17 @@ export default function Onboarding() {
 
   const percentage = Math.round((step / totalSteps) * 100);
 
+  if (initialLoading) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-white">
+        <div className="flex flex-col items-center space-y-4">
+          <div className="w-10 h-10 border-4 border-[#34C759] border-t-transparent rounded-full animate-spin" />
+          <p className="text-sm font-medium text-gray-500">Restoring your onboarding progress...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="h-screen w-screen overflow-hidden bg-white flex">
       {/* Left Image Section */}
@@ -874,7 +1108,8 @@ export default function Onboarding() {
             {step > 1 ? (
               <button
                 onClick={handleBack}
-                className="text-sm font-semibold text-gray-500 hover:text-gray-900 transition-colors"
+                disabled={savingStep || loading}
+                className="text-sm font-semibold text-gray-500 hover:text-gray-900 transition-colors disabled:opacity-50"
               >
                 Back
               </button>
@@ -883,17 +1118,18 @@ export default function Onboarding() {
             {step < totalSteps ? (
               <button
                 onClick={handleNext}
-                className="flex items-center gap-2 px-6 py-2.5 bg-[#34C759] hover:bg-[#2EB350] text-white rounded-md text-sm font-semibold transition-colors"
+                disabled={savingStep || loading}
+                className="flex items-center gap-2 px-6 py-2.5 bg-[#34C759] hover:bg-[#2EB350] text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50"
               >
-                Next <ArrowRight className="h-4 w-4" />
+                {savingStep ? 'Saving...' : 'Next'} <ArrowRight className="h-4 w-4" />
               </button>
             ) : (
               <button
                 onClick={handleSubmit}
-                disabled={loading}
+                disabled={loading || savingStep}
                 className="flex items-center gap-2 px-6 py-2.5 bg-[#34C759] hover:bg-[#2EB350] text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50"
               >
-                {loading ? 'Saving...' : 'Complete Profile'} <Check className="h-4 w-4" />
+                {loading ? 'Finalizing...' : 'Complete Profile'} <Check className="h-4 w-4" />
               </button>
             )}
           </div>

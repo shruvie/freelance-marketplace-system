@@ -1,0 +1,665 @@
+export const dynamic = 'force-dynamic';
+
+import { 
+  fetchProjectsFromDb,
+  fetchProjectByIdFromDb,
+  fetchPublicClientProfileFromDb,
+  reportProjectInDb,
+  fetchFreelancersFromDb, 
+  fetchProposalsFromDb, 
+  fetchNotificationsFromDb,
+  markNotificationAsReadInDb,
+  markAllNotificationsAsReadInDb,
+  fetchConversationsFromDb,
+  fetchThreadMessagesFromDb,
+  sendMessageInDb,
+  fetchContactsFromDb,
+  fetchAiConversationsFromDb,
+  fetchAiHistoryFromDb,
+  deleteAiConversationInDb,
+  clearAiHistoryInDb,
+  recordAiProposalMessageInDb,
+  generateAiChatReplyInDb,
+  updateUserSettingsInDb,
+  createProjectInDb,
+  updateProjectStatusInDb,
+  fetchClientWorkspaceFromDb,
+  respondToProposalInDb,
+  createMilestoneInDb,
+  approveMilestoneInDb,
+  completeContractInDb,
+  getDbPool 
+} from '@/lib/db';
+
+const BACKEND_URL = (process.env.BACKEND_API_URL || 'https://freelance-marketplace-backend-1.onrender.com/api').replace(/\/$/, '');
+
+async function handle(req, { params }) {
+  const resolvedParams = await params;
+  const path = resolvedParams.path;
+  const targetPath = Array.isArray(path) ? path.join('/') : (path || '');
+  const url = new URL(req.url);
+
+  // 1. Intercept GET /api/proxy/projects to return real, rich database projects
+  if (req.method === 'GET' && (targetPath === 'projects' || targetPath === 'projects/')) {
+    try {
+      const q = url.searchParams.get('q') || '';
+      const category = url.searchParams.get('category') || '';
+      const minPrice = url.searchParams.get('minPrice') || '';
+      const maxPrice = url.searchParams.get('maxPrice') || '';
+      const experienceLevel = url.searchParams.get('experienceLevel') || '';
+      const freelancerId = url.searchParams.get('freelancer_id') || '';
+      const clientId = url.searchParams.get('client_id') || '';
+      const includeAllStatuses = url.searchParams.get('include_all') === 'true';
+      const status = url.searchParams.get('status') || '';
+
+      const projects = await fetchProjectsFromDb({
+        q,
+        category,
+        minPrice,
+        maxPrice,
+        experienceLevel,
+        freelancerId,
+        clientId,
+        includeAllStatuses,
+        status,
+      });
+      return new Response(JSON.stringify(projects), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error fetching projects from DB:', err);
+    }
+  }
+
+  // 1b. Intercept GET /api/proxy/projects/:id
+  if (req.method === 'GET' && /^projects\/\d+$/.test(targetPath)) {
+    try {
+      const projectId = parseInt(targetPath.split('/')[1]);
+      const project = await fetchProjectByIdFromDb(projectId);
+      if (!project) {
+        return new Response(JSON.stringify({ detail: 'Project not found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify(project), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error fetching project detail from DB:', err);
+    }
+  }
+
+  // 1c. Intercept POST /api/proxy/projects/:id/report
+  if (req.method === 'POST' && /^projects\/\d+\/report$/.test(targetPath)) {
+    try {
+      const projectId = parseInt(targetPath.split('/')[1]);
+      const body = await req.json();
+      if (!body.reason?.trim()) {
+        return new Response(JSON.stringify({ detail: 'Report reason is required' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const created = await reportProjectInDb({
+        projectId,
+        reporterId: body.reporter_id || null,
+        reason: body.reason.trim(),
+        details: body.details || '',
+      });
+      return new Response(JSON.stringify({ success: true, report: created }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error reporting project:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to submit report' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 1c-ii. Intercept POST /api/proxy/projects (create project directly in Neon PostgreSQL)
+  if (req.method === 'POST' && (targetPath === 'projects' || targetPath === 'projects/')) {
+    try {
+      const body = await req.json();
+      const project = await createProjectInDb(body);
+      return new Response(JSON.stringify(project), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error creating project in DB:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to create project' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 1c-iii. Intercept PATCH /api/proxy/projects/:id/status
+  if (req.method === 'PATCH' && /^projects\/\d+\/status$/.test(targetPath)) {
+    try {
+      const projectId = parseInt(targetPath.split('/')[1]);
+      const body = await req.json();
+      const updated = await updateProjectStatusInDb(projectId, body.client_id, body.status);
+      return new Response(JSON.stringify(updated), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error updating project status:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to update project status' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 1e. Intercept GET /api/proxy/client/workspace?client_id=...
+  if (req.method === 'GET' && targetPath === 'client/workspace') {
+    try {
+      const clientId = url.searchParams.get('client_id');
+      if (!clientId) {
+        return new Response(JSON.stringify({ detail: 'client_id is required' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const workspace = await fetchClientWorkspaceFromDb(clientId);
+      return new Response(JSON.stringify(workspace), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error fetching client workspace:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to load client workspace' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 1f. Intercept PATCH /api/proxy/proposals/:id (client accept / reject)
+  if (req.method === 'PATCH' && /^proposals\/\d+$/.test(targetPath)) {
+    try {
+      const proposalId = parseInt(targetPath.split('/')[1]);
+      const body = await req.json();
+      const result = await respondToProposalInDb(proposalId, body.client_id, body.status || body.action);
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error responding to proposal:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to update proposal' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 1g. Intercept POST /api/proxy/milestones
+  if (req.method === 'POST' && targetPath === 'milestones') {
+    try {
+      const body = await req.json();
+      const created = await createMilestoneInDb({
+        contractId: body.contract_id,
+        clientId: body.client_id,
+        title: body.title,
+        description: body.description,
+        amount: body.amount,
+        deadline: body.deadline,
+      });
+      return new Response(JSON.stringify(created), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error creating milestone:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to create milestone' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 1h. Intercept PATCH /api/proxy/milestones/:id/approve
+  if (req.method === 'PATCH' && /^milestones\/\d+\/approve$/.test(targetPath)) {
+    try {
+      const milestoneId = parseInt(targetPath.split('/')[1]);
+      const body = await req.json();
+      const result = await approveMilestoneInDb(milestoneId, body.client_id);
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error approving milestone:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to approve milestone' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 1i. Intercept PATCH /api/proxy/contracts/:id/complete
+  if (req.method === 'PATCH' && /^contracts\/\d+\/complete$/.test(targetPath)) {
+    try {
+      const contractId = parseInt(targetPath.split('/')[1]);
+      const body = await req.json();
+      const result = await completeContractInDb(contractId, body.client_id);
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error completing contract:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to complete contract' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 1d. Intercept GET /api/proxy/clients/:id (public client profile respecting confidentiality)
+  if (req.method === 'GET' && /^clients\/\d+$/.test(targetPath)) {
+    try {
+      const clientId = parseInt(targetPath.split('/')[1]);
+      const clientProfile = await fetchPublicClientProfileFromDb(clientId);
+      if (!clientProfile) {
+        return new Response(JSON.stringify({ detail: 'Client profile not found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify(clientProfile), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error fetching public client profile:', err);
+    }
+  }
+
+  // 2. Intercept GET /api/proxy/freelancers or /api/proxy/users/freelancers
+  if (req.method === 'GET' && (targetPath === 'freelancers' || targetPath === 'users/freelancers')) {
+    try {
+      const q = url.searchParams.get('q') || '';
+      const skill = url.searchParams.get('skill') || '';
+      const minRate = url.searchParams.get('minRate') || '';
+      const maxRate = url.searchParams.get('maxRate') || '';
+
+      const freelancers = await fetchFreelancersFromDb({ q, skill, minRate, maxRate });
+      return new Response(JSON.stringify(freelancers), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error fetching freelancers from DB:', err);
+    }
+  }
+
+  // 3. Intercept GET /api/proxy/proposals
+  if (req.method === 'GET' && targetPath === 'proposals') {
+    try {
+      const freelancerId = url.searchParams.get('freelancer_id');
+      const proposals = await fetchProposalsFromDb(freelancerId);
+      return new Response(JSON.stringify(proposals), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error fetching proposals from DB:', err);
+    }
+  }
+
+  // 4. Intercept GET /api/proxy/notifications
+  if (req.method === 'GET' && (targetPath === 'notifications' || targetPath === 'users/notifications')) {
+    try {
+      const userId = url.searchParams.get('user_id') ? parseInt(url.searchParams.get('user_id')) : null;
+      const notifications = await fetchNotificationsFromDb(userId);
+      return new Response(JSON.stringify(notifications), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error fetching notifications from DB:', err);
+    }
+  }
+
+  // 5. Intercept PATCH/PUT /api/proxy/notifications/read-all
+  if ((req.method === 'PATCH' || req.method === 'PUT' || req.method === 'POST') && targetPath === 'notifications/read-all') {
+    try {
+      const userId = url.searchParams.get('user_id') ? parseInt(url.searchParams.get('user_id')) : null;
+      await markAllNotificationsAsReadInDb(userId);
+      return new Response(JSON.stringify({ success: true, message: 'All notifications marked as read' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error marking all notifications as read:', err);
+    }
+  }
+
+  // 5b. Intercept PATCH/PUT /api/proxy/notifications/:id/read
+  if ((req.method === 'PATCH' || req.method === 'PUT') && targetPath.includes('notifications') && targetPath.includes('read')) {
+    try {
+      const segments = targetPath.split('/');
+      const notifId = parseInt(segments[1]);
+      if (!isNaN(notifId)) {
+        await markNotificationAsReadInDb(notifId);
+        return new Response(JSON.stringify({ success: true, message: 'Notification marked as read' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    } catch (err) {
+      console.error('Error marking notification as read:', err);
+    }
+  }
+
+  // 5c. Intercept GET /api/proxy/messages (conversations or thread)
+  if (req.method === 'GET' && (targetPath === 'messages' || targetPath === 'messages/conversations' || targetPath.startsWith('messages/thread'))) {
+    try {
+      const userId = url.searchParams.get('user_id');
+      const partnerId = url.searchParams.get('partner_id');
+
+      if (partnerId && userId) {
+        const thread = await fetchThreadMessagesFromDb(userId, partnerId);
+        return new Response(JSON.stringify(thread), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (userId) {
+        const conversations = await fetchConversationsFromDb(userId);
+        return new Response(JSON.stringify(conversations), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    } catch (err) {
+      console.error('Error fetching messages from DB:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to load messages' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 5d. Intercept POST /api/proxy/messages
+  if (req.method === 'POST' && targetPath === 'messages') {
+    try {
+      const body = await req.json();
+      const { sender_id, receiver_id, message, contract_id } = body;
+      if (!sender_id || !receiver_id || !message?.trim()) {
+        return new Response(JSON.stringify({ detail: 'sender_id, receiver_id and message are required' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const created = await sendMessageInDb({
+        senderId: sender_id,
+        receiverId: receiver_id,
+        message: message.trim(),
+        contractId: contract_id || null,
+      });
+      return new Response(JSON.stringify(created), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error sending message in DB:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to send message' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 5e. Intercept GET /api/proxy/contacts
+  if (req.method === 'GET' && targetPath === 'contacts') {
+    try {
+      const excludeUserId = url.searchParams.get('exclude_user_id');
+      const contacts = await fetchContactsFromDb(excludeUserId);
+      return new Response(JSON.stringify(contacts), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error fetching contacts from DB:', err);
+    }
+  }
+
+  // 5e2. Intercept GET /api/proxy/ai/conversations
+  if (req.method === 'GET' && targetPath === 'ai/conversations') {
+    try {
+      const userId = url.searchParams.get('user_id');
+      const conversations = await fetchAiConversationsFromDb(userId);
+      return new Response(JSON.stringify(conversations), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error fetching AI conversations:', err);
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 5e3. Intercept DELETE /api/proxy/ai/conversations/:id
+  if (req.method === 'DELETE' && /^ai\/conversations\/\d+$/.test(targetPath)) {
+    try {
+      const convId = parseInt(targetPath.split('/')[2]);
+      const userId = url.searchParams.get('user_id');
+      await deleteAiConversationInDb(userId, convId);
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error deleting AI conversation:', err);
+    }
+  }
+
+  // 5f. Intercept GET /api/proxy/ai/history
+  if (req.method === 'GET' && targetPath === 'ai/history') {
+    try {
+      const userId = url.searchParams.get('user_id');
+      const convId = url.searchParams.get('conversation_id');
+      const messages = await fetchAiHistoryFromDb(userId, convId);
+      return new Response(JSON.stringify(messages), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error fetching AI history:', err);
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 5g. Intercept DELETE /api/proxy/ai/history
+  if (req.method === 'DELETE' && targetPath === 'ai/history') {
+    try {
+      const userId = url.searchParams.get('user_id');
+      await clearAiHistoryInDb(userId);
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error clearing AI history:', err);
+    }
+  }
+
+  // 5h. Intercept POST /api/proxy/ai/chat
+  if (req.method === 'POST' && targetPath === 'ai/chat') {
+    try {
+      const body = await req.json();
+      if (!body.message?.trim()) {
+        return new Response(JSON.stringify({ detail: 'Message cannot be empty' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const result = await generateAiChatReplyInDb({
+        userId: body.user_id || null,
+        userName: body.user_name || null,
+        userRole: body.user_role || 'freelancer',
+        message: body.message,
+        conversationId: body.conversation_id || null,
+      });
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error in AI chat:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'AI chat failed' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 5i. Intercept POST /api/proxy/ai/applied (persist applied jobs summary in chat history)
+  if (req.method === 'POST' && targetPath === 'ai/applied') {
+    try {
+      const body = await req.json();
+      const result = await recordAiProposalMessageInDb({
+        userId: body.user_id || null,
+        conversationId: body.conversation_id || null,
+        submittedProjects: body.submitted_projects || [],
+      });
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error recording applied jobs in AI chat:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to record applied jobs' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 5j. Intercept PATCH/PUT /api/proxy/users/settings
+  if ((req.method === 'PATCH' || req.method === 'PUT') && targetPath === 'users/settings') {
+    try {
+      const body = await req.json();
+      if (!body.user_id) {
+        return new Response(JSON.stringify({ detail: 'user_id is required' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const res = await updateUserSettingsInDb(body.user_id, body);
+      return new Response(JSON.stringify(res), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error updating settings:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to save settings' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 6. Intercept POST proposal submission /api/proxy/projects/:id/proposals or /api/proxy/proposals
+  if (req.method === 'POST' && targetPath.includes('proposals')) {
+    try {
+      const body = await req.json();
+      const pool = getDbPool();
+      
+      const segments = targetPath.split('/');
+      let projectId = body.project_id || (segments[0] === 'projects' && !isNaN(parseInt(segments[1])) ? parseInt(segments[1]) : null);
+      
+      const freelancerId = body.freelancer_id || 1;
+      const coverLetter = body.cover_letter || body.coverLetter || 'I am excited to submit my proposal for this project.';
+      const proposedPrice = parseFloat(body.proposed_price || body.price || 400);
+      const estimatedDelivery = body.estimated_delivery || body.delivery || '2 weeks';
+
+      if (projectId) {
+        const res = await pool.query(`
+          INSERT INTO proposals (freelancer_id, project_id, cover_letter, proposed_price, estimated_delivery, status, created_at)
+          VALUES ($1, $2, $3, $4, $5, 'pending', NOW())
+          RETURNING id, freelancer_id, project_id, status, created_at
+        `, [freelancerId, projectId, coverLetter, proposedPrice, estimatedDelivery]);
+
+        return new Response(JSON.stringify({ message: 'Proposal submitted successfully', proposal: res.rows[0] }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    } catch (err) {
+      console.error('Error creating proposal in DB:', err);
+    }
+  }
+
+  // 7. Default proxy pass-through to Render backend
+  const targetUrl = `${BACKEND_URL}/${targetPath}${url.search}`;
+
+  const headers = new Headers();
+  req.headers.forEach((value, key) => {
+    const k = key.toLowerCase();
+    if (k !== 'host' && k !== 'origin' && k !== 'referer' && k !== 'expect') {
+      headers.set(key, value);
+    }
+  });
+  headers.set('Origin', 'http://localhost:3000');
+
+  const init = {
+    method: req.method,
+    headers,
+  };
+
+  if (!['GET', 'HEAD'].includes(req.method)) {
+    const bodyBuffer = await req.arrayBuffer();
+    if (bodyBuffer.byteLength > 0) {
+      init.body = bodyBuffer;
+    }
+  }
+
+  try {
+    const response = await fetch(targetUrl, init);
+    const data = await response.arrayBuffer();
+
+    const resHeaders = new Headers();
+    response.headers.forEach((value, key) => {
+      const k = key.toLowerCase();
+      if (k !== 'content-encoding' && k !== 'transfer-encoding' && k !== 'content-length') {
+        resHeaders.set(key, value);
+      }
+    });
+
+    return new Response(data, {
+      status: response.status,
+      headers: resHeaders,
+    });
+  } catch (err) {
+    console.error("PROXY FETCH ERROR:", err, err?.cause);
+    return new Response(JSON.stringify({ detail: err.message || 'Proxy error', cause: err?.cause?.message }), {
+      status: 502,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+}
+
+export const GET = handle;
+export const POST = handle;
+export const PUT = handle;
+export const DELETE = handle;
+export const PATCH = handle;

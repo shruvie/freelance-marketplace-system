@@ -8,6 +8,7 @@ import Footer from './Footer';
 export default function LayoutWrapper({ children }) {
   const pathname = usePathname();
   const isAuthPage = ['/login', '/register', '/onboarding'].includes(pathname);
+  const hideFooter = isAuthPage || pathname === '/ai';
 
   return (
     <GoogleOAuthProvider clientId={process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "missing_client_id"}>
@@ -15,7 +16,7 @@ export default function LayoutWrapper({ children }) {
       <main className="flex-1 h-full">
         {children}
       </main>
-      {!isAuthPage && <Footer />}
+      {!hideFooter && <Footer />}
     </GoogleOAuthProvider>
   );
 }

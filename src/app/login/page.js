@@ -14,7 +14,6 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
   const [activeRole, setActiveRole] = useState('Freelancer');
 
@@ -23,38 +22,45 @@ export default function Login() {
   const loginWithGoogle = useGoogleLogin({
     onSuccess: async (tokenResponse) => {
       setLoading(true);
-      setError(null);
       try {
-        const data = await api.auth.googleLogin(tokenResponse.access_token, activeRole.toLowerCase());
+        const token = tokenResponse.access_token || tokenResponse.credential;
+        const data = await api.auth.googleLogin(token, activeRole.toLowerCase());
         localStorage.setItem('token', data.access_token);
         toast.success('Signed in successfully!');
         
         try {
           const userData = await api.auth.me();
-          if (userData.role.toLowerCase() === 'client') {
-            window.location.href = '/client/find-freelancers';
+          if (userData.onboarding_status === 'COMPLETED') {
+            if (userData.role.toLowerCase() === 'client') {
+              window.location.href = '/client/dashboard';
+            } else {
+              window.location.href = '/freelancer/find-projects';
+            }
           } else {
-            window.location.href = '/freelancer/find-projects';
+            window.location.href = '/onboarding';
           }
         } catch (err) {
           window.location.href = '/onboarding';
         }
       } catch (err) {
-        toast.error(err.message || 'Google login failed');
-        setError(err.message);
+        console.error('Google Sign-In API Error:', err);
+        const msg = err.message === 'Failed to fetch'
+          ? 'Unable to connect to server. Please check your connection or backend.'
+          : (err.message || 'Google login failed');
+        toast.error(msg);
       }
       setLoading(false);
     },
-    onError: () => {
-      toast.error('Google login failed');
-      setError('Google login failed');
+    onError: (errorResponse) => {
+      console.error('Google OAuth Popup Error:', errorResponse);
+      const detail = errorResponse?.error_description || errorResponse?.error || 'Popup closed or blocked';
+      toast.error(`Google Sign-In: ${detail}`);
     },
   });
 
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoading(true);
-    setError(null);
     try {
       const data = await api.auth.login(email, password);
       localStorage.setItem('token', data.access_token);
@@ -62,17 +68,23 @@ export default function Login() {
       
       try {
         const userData = await api.auth.me();
-        if (userData.role.toLowerCase() === 'client') {
-          window.location.href = '/client/find-freelancers';
+        if (userData.onboarding_status === 'COMPLETED') {
+          if (userData.role.toLowerCase() === 'client') {
+            window.location.href = '/client/dashboard';
+          } else {
+            window.location.href = '/freelancer/find-projects';
+          }
         } else {
-          window.location.href = '/freelancer/find-projects';
+          window.location.href = '/onboarding';
         }
       } catch (err) {
         window.location.href = '/onboarding';
       }
     } catch (err) {
-      toast.error(err.message || 'Login failed');
-      setError(err.message);
+      const msg = err.message === 'Failed to fetch'
+        ? 'Unable to connect to server. Please check your connection or backend.'
+        : (err.message || 'Login failed');
+      toast.error(msg);
     }
     setLoading(false);
   };
@@ -126,12 +138,6 @@ export default function Login() {
           </div>
 
           <form className="space-y-6" onSubmit={handleLogin}>
-            {error && (
-              <div className="p-3 rounded-lg bg-red-50 text-red-600 text-sm border border-red-100">
-                {error}
-              </div>
-            )}
-
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-2 uppercase tracking-wide">
                 Email Address
