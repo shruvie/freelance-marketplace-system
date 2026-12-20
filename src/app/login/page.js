@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
+import AuthShell from '@/components/AuthShell';
 import { motion } from 'framer-motion';
 import { api } from '@/lib/api';
 import { Eye, EyeOff } from 'lucide-react';
@@ -90,23 +90,7 @@ export default function Login() {
   };
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-white flex">
-      {/* Left Image Section */}
-      <div className="hidden lg:flex lg:w-1/2 p-4">
-        <div className="relative w-full h-full rounded-3xl overflow-hidden bg-emerald-900">
-          {/* Using object-cover to make the background fill the rounded container perfectly */}
-          <Image
-            src="/login/signin_img.webp"
-            alt="Authentication Background"
-            fill
-            className="object-cover"
-            priority
-          />
-        </div>
-      </div>
-
-      {/* Right Form Section */}
-      <div className="w-full lg:w-1/2 flex flex-col justify-center px-8 sm:px-16 xl:px-24 h-full">
+    <AuthShell imageSrc="/login/signin_img.webp">
         <motion.div
           initial={{ opacity: 0, x: 20 }}
           animate={{ opacity: 1, x: 0 }}
@@ -233,7 +217,6 @@ export default function Login() {
             </Link>
           </p>
         </motion.div>
-      </div>
-    </div>
+    </AuthShell>
   );
 }

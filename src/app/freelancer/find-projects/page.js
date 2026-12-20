@@ -211,13 +211,7 @@ function FindProjectsContent() {
     setIsReporting(false);
     setProposalBid(project.budget ? String(project.budget) : '400');
     setProposalDelivery('1 to 2 weeks');
-    const recipient =
-      project.client?.companyVisibility === 'public' && project.client?.companyName
-        ? project.client.companyName
-        : project.client?.displayName || 'Client';
-    setProposalCover(
-      `Hi ${recipient},\n\nI have reviewed the scope for "${project.title}" and would love to deliver this. With relevant experience in ${(project.skills || []).slice(0, 3).join(', ') || 'this domain'}, I can ensure clean, production-grade deliverables and timely communication.`
-    );
+    setProposalCover('');
     setIsSubmittingProposal(true);
   };
 
@@ -227,11 +221,19 @@ function FindProjectsContent() {
 
     setProposalSending(true);
     try {
+      const activeUser = user || (await api.auth.me().catch(() => null));
+      if (!activeUser?.id) {
+        toast.error('Please sign in to submit a proposal');
+        setProposalSending(false);
+        return;
+      }
+      if (!user) setUser(activeUser);
+
       await api.projects.submitProposal(selectedProject.id, {
-        proposed_price: parseFloat(proposalBid) || selectedProject.budget,
+        proposed_price: parseFloat(proposalBid) || selectedProject.budget || 400,
         estimated_delivery: proposalDelivery,
         cover_letter: proposalCover,
-        freelancer_id: user?.id || 1,
+        freelancer_id: activeUser.id,
       });
 
       const appliedProjectId = selectedProject.id;

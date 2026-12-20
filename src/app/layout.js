@@ -1,14 +1,20 @@
-import { Poppins } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import LayoutWrapper from "@/components/LayoutWrapper";
 import { Toaster } from "react-hot-toast";
 
-const poppins = Poppins({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+// Poppins is self-hosted from public/fonts (no Google Fonts request).
+const poppins = localFont({
+  src: [
+    { path: "../../public/fonts/poppins/Poppins-400.woff2", weight: "400", style: "normal" },
+    { path: "../../public/fonts/poppins/Poppins-500.woff2", weight: "500", style: "normal" },
+    { path: "../../public/fonts/poppins/Poppins-600.woff2", weight: "600", style: "normal" },
+    { path: "../../public/fonts/poppins/Poppins-700.woff2", weight: "700", style: "normal" },
+  ],
   variable: "--font-poppins",
+  display: "swap",
 });
 
 export const metadata = {

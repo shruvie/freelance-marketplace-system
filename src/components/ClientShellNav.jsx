@@ -3,76 +3,57 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { motion } from 'framer-motion';
 import { api } from '@/lib/api';
+import AiAirOrb from './AiAirOrb';
 import {
   LayoutDashboard,
   MessageSquare,
   Search,
   FolderKanban,
-  Inbox,
   FileSignature,
-  Flag,
   CreditCard,
-  Building2,
   Settings,
 } from 'lucide-react';
 
-const SECTIONS = [
-  {
-    id: 'core',
-    items: [
-      { href: '/client/dashboard', label: 'Overview', icon: LayoutDashboard },
-      { href: '/client/messages', label: 'Messages', icon: MessageSquare, badgeKey: 'unreadMessages' },
-    ],
-  },
-  {
-    id: 'work',
-    items: [
-      { href: '/client/find-freelancers', label: 'Talent', icon: Search },
-      { href: '/client/projects', label: 'Projects', icon: FolderKanban },
-      { href: '/client/proposals', label: 'Proposals', icon: Inbox, badgeKey: 'pendingProposals' },
-      { href: '/client/contracts', label: 'Contracts', icon: FileSignature },
-    ],
-  },
-  {
-    id: 'finance',
-    items: [
-      { href: '/client/milestones', label: 'Milestones', icon: Flag },
-      { href: '/client/payments', label: 'Payments', icon: CreditCard },
-      { href: '/client/profile', label: 'Company', icon: Building2 },
-    ],
-  },
+const MAIN_ITEMS = [
+  { href: '/client/dashboard', label: 'Overview', icon: LayoutDashboard },
+  { href: '/client/messages', label: 'Messages', icon: MessageSquare, badgeKey: 'unreadMessages' },
+  { href: '/client/find-freelancers', label: 'Talent', icon: Search },
+  { href: '/client/projects', label: 'Projects', icon: FolderKanban },
+  { href: '/client/contracts', label: 'Contracts', icon: FileSignature },
+  { href: '/client/payments', label: 'Payments', icon: CreditCard },
 ];
 
-const BOTTOM_ITEM = { href: '/client/settings', label: 'Settings', icon: Settings };
+const BOTTOM_ITEMS = [
+  { href: '/ai', label: 'Ask AI', isAi: true },
+  { href: '/client/settings', label: 'Settings', icon: Settings },
+];
 
 export default function ClientShellNav() {
   const pathname = usePathname();
-  const [counts, setCounts] = useState({ pendingProposals: 0, unreadMessages: 0 });
+  const [counts, setCounts] = useState({ unreadMessages: 0 });
 
   useEffect(() => {
     let mounted = true;
-    (async () => {
+    const syncCounts = async () => {
       try {
         const me = await api.auth.me();
         if (!me?.id || !mounted) return;
-        const [ws, convs] = await Promise.all([
-          api.clients.getWorkspace(me.id).catch(() => null),
-          api.messages.getConversations(me.id).catch(() => []),
-        ]);
+        const convs = await api.messages.getConversations(me.id).catch(() => []);
         if (!mounted) return;
-        const pendingProposals = ws?.stats?.pendingProposals || 0;
         const unreadMessages = Array.isArray(convs)
           ? convs.reduce((sum, c) => sum + (c.unreadCount || 0), 0)
           : 0;
-        setCounts({ pendingProposals, unreadMessages });
+        setCounts({ unreadMessages });
       } catch (_) {}
-    })();
+    };
+    syncCounts();
+    window.addEventListener('client-workspace-updated', syncCounts);
     return () => {
       mounted = false;
+      window.removeEventListener('client-workspace-updated', syncCounts);
     };
-  }, [pathname]);
+  }, []);
 
   const isRouteActive = (href) =>
     pathname === href || (href !== '/client/dashboard' && pathname?.startsWith(href));
@@ -86,28 +67,34 @@ export default function ClientShellNav() {
       <Link
         key={item.href}
         href={item.href}
-        className={`group relative flex flex-col items-center justify-center gap-1 rounded-2xl py-1.5 px-1 w-full bg-transparent transition-colors ${
-          active ? 'text-gray-900' : 'text-gray-300 hover:text-white'
+        onClick={() => {
+          if (item.isAi && typeof window !== 'undefined') {
+            window.dispatchEvent(new Event('ai-new-chat'));
+          }
+        }}
+        className={`group relative flex flex-col items-center justify-center gap-1 rounded-2xl py-1.5 px-1 w-full transition-colors ${
+          active ? 'bg-white/15 text-white' : 'bg-transparent text-gray-300 hover:text-white hover:bg-white/5'
         }`}
       >
-        {active && (
-          <motion.span
-            layoutId="clientDarkSidebarActivePill"
-            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="absolute inset-0 bg-white rounded-2xl"
+        {item.isAi ? (
+          <div className="relative z-10 flex items-center justify-center">
+            <AiAirOrb
+              sizeClass="w-[24px] h-[24px]"
+              className="ring-1 ring-emerald-400/50 group-hover:ring-emerald-300 transition-shadow"
+            />
+          </div>
+        ) : (
+          <Icon
+            strokeWidth={1.75}
+            className={`relative z-10 w-[22px] h-[22px] transition-colors ${
+              active ? 'text-white' : 'text-gray-300 group-hover:text-white'
+            }`}
           />
         )}
 
-        <Icon
-          strokeWidth={1.75}
-          className={`relative z-10 w-[22px] h-[22px] transition-colors ${
-            active ? 'text-gray-900' : 'text-gray-300 group-hover:text-white'
-          }`}
-        />
-
         <span
           className={`relative z-10 text-[10px] font-medium leading-tight tracking-tight text-center ${
-            active ? 'text-gray-900' : 'text-gray-400 group-hover:text-white'
+            active ? 'text-white' : 'text-gray-400 group-hover:text-white'
           }`}
         >
           {item.label}
@@ -122,11 +109,11 @@ export default function ClientShellNav() {
     );
   };
 
-  const allItemsFlat = [...SECTIONS.flatMap(s => s.items), BOTTOM_ITEM];
+  const allItemsFlat = [...MAIN_ITEMS, ...BOTTOM_ITEMS];
 
   return (
     <>
-      {/* Mobile & Tablet Dark Strip with Icon above Title */}
+      {/* Mobile & Tablet Dark Strip */}
       <nav
         aria-label="Client Mobile Workspace Navigation"
         className="lg:hidden w-full bg-[#1C1B20] text-white rounded-2xl p-2 flex items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] mb-5"
@@ -138,26 +125,35 @@ export default function ClientShellNav() {
             <Link
               key={item.href}
               href={item.href}
+              onClick={() => {
+                if (item.isAi && typeof window !== 'undefined') {
+                  window.dispatchEvent(new Event('ai-new-chat'));
+                }
+              }}
               className={`shrink-0 flex flex-col items-center justify-center gap-1 min-w-[62px] px-2 py-1.5 rounded-xl text-[10px] font-medium transition-colors ${
                 active
-                  ? 'bg-white text-gray-900'
-                  : 'text-gray-300 bg-transparent hover:text-white'
+                  ? 'bg-white/15 text-white'
+                  : 'text-gray-300 bg-transparent hover:text-white hover:bg-white/5'
               }`}
             >
-              <Icon strokeWidth={1.75} className="w-5 h-5" />
+              {item.isAi ? (
+                <AiAirOrb sizeClass="w-5 h-5" />
+              ) : (
+                <Icon strokeWidth={1.75} className="w-5 h-5" />
+              )}
               <span className="whitespace-nowrap leading-none">{item.label}</span>
             </Link>
           );
         })}
       </nav>
 
-      {/* Desktop Full-Height Dark Floating Rail (Large Icon + Title Below, All Items Fit in 100vh) */}
+      {/* Desktop Split Left Sidebar: Top Capsule + Bottom Capsule (Ask AI & Settings) */}
       <aside
         aria-label="Client Workspace Sidebar"
-        className="hidden lg:flex flex-col justify-between bg-[#1C1B20] text-white rounded-[26px] px-2 py-2.5 w-[90px] fixed top-2.5 bottom-2.5 left-3 z-[55] overflow-hidden"
+        className="hidden lg:flex flex-col justify-between gap-3 w-[90px] fixed top-2.5 bottom-2.5 left-3 z-[55]"
       >
-        <div className="flex flex-col items-center w-full min-h-0 flex-1 justify-start">
-          {/* Top Emblem */}
+        {/* Top Navigation Capsule */}
+        <div className="bg-[#1C1B20] text-white rounded-[26px] px-2 py-2.5 flex flex-col items-center">
           <Link
             href="/client/dashboard"
             title="Client Overview"
@@ -170,19 +166,14 @@ export default function ClientShellNav() {
             </svg>
           </Link>
 
-          {/* Vertical Navigation Links — seamless spacing with no divider lines */}
-          <div className="w-full space-y-1 flex-1 flex flex-col justify-evenly min-h-0">
-            {SECTIONS.map((section) => (
-              <div key={section.id} className="space-y-1">
-                {section.items.map(renderItem)}
-              </div>
-            ))}
+          <div className="w-full flex flex-col items-center gap-1">
+            {MAIN_ITEMS.map(renderItem)}
           </div>
         </div>
 
-        {/* Bottom Pinned Settings */}
-        <div className="pt-1 mt-1 w-full shrink-0">
-          {renderItem(BOTTOM_ITEM)}
+        {/* Bottom Utility Capsule: Ask AI + Settings */}
+        <div className="bg-[#1C1B20] text-white rounded-[26px] px-2 py-2.5 shrink-0 flex flex-col items-center gap-1">
+          {BOTTOM_ITEMS.map(renderItem)}
         </div>
       </aside>
     </>

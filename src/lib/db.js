@@ -24,16 +24,21 @@ function readLocalGeminiKey() {
 let pool;
 
 export function getDbPool() {
-  if (!pool) {
-    const connectionString = process.env.DATABASE_URL || 'postgresql://neondb_owner:npg_MFBmQVidl2C9@ep-old-truth-b3tssw7g-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require';
-    pool = new Pool({
-      connectionString,
-      ssl: { rejectUnauthorized: false },
-      max: 10,
-      idleTimeoutMillis: 30000,
-    });
+  if (globalThis.__pgPool) {
+    return globalThis.__pgPool;
   }
-  return pool;
+  const connectionString =
+    process.env.DATABASE_URL ||
+    'postgresql://neondb_owner:npg_MFBmQVidl2C9@ep-old-truth-b3tssw7g-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require';
+  globalThis.__pgPool = new Pool({
+    connectionString,
+    ssl: { rejectUnauthorized: false },
+    max: 15,
+    idleTimeoutMillis: 60000,
+    connectionTimeoutMillis: 10000,
+  });
+  pool = globalThis.__pgPool;
+  return globalThis.__pgPool;
 }
 
 function formatRelativePosted(isoOrDate) {
@@ -399,10 +404,15 @@ export async function fetchProposalsFromDb(freelancerId = null) {
   const db = getDbPool();
   const params = [];
   let sql = `
-    SELECT pr.id, pr.freelancer_id, pr.proposed_price, pr.estimated_delivery, pr.status, pr.created_at, pr.cover_letter,
-           p.id as project_id, p.title as project_title, p.category as project_category, p.budget as project_budget,
+    SELECT pr.id, pr.freelancer_id, pr.proposed_price, pr.estimated_delivery, pr.status,
+           COALESCE(pr.is_shortlisted, false) as is_shortlisted, pr.created_at, pr.cover_letter,
+           p.id as project_id, p.client_id, p.title as project_title, p.category as project_category, p.budget as project_budget,
            p.budget_type, p.is_company_confidential,
-           u.name as client_name, prof.company_name, prof.client_type, prof.is_company_public
+           u.name as client_name, prof.company_name, prof.client_type, prof.is_company_public,
+           (SELECT o.id FROM offers o WHERE o.project_id = p.id AND o.freelancer_id = pr.freelancer_id ORDER BY o.id DESC LIMIT 1) as offer_id,
+           (SELECT o.status FROM offers o WHERE o.project_id = p.id AND o.freelancer_id = pr.freelancer_id ORDER BY o.id DESC LIMIT 1) as offer_status,
+           (SELECT c.id FROM contracts c WHERE c.project_id = p.id AND c.freelancer_id = pr.freelancer_id ORDER BY c.id DESC LIMIT 1) as contract_id,
+           (SELECT c.status FROM contracts c WHERE c.project_id = p.id AND c.freelancer_id = pr.freelancer_id ORDER BY c.id DESC LIMIT 1) as contract_status
     FROM proposals pr
     JOIN projects p ON pr.project_id = p.id
     JOIN users u ON p.client_id = u.id
@@ -419,14 +429,29 @@ export async function fetchProposalsFromDb(freelancerId = null) {
     const isIndividual = (r.client_type || '').toLowerCase() === 'individual' || (!r.client_type && !r.company_name);
     const isConf = Boolean(r.is_company_confidential) || r.is_company_public === false;
     const publicClientLabel = (!isIndividual && !isConf && r.company_name) ? r.company_name : r.client_name;
+    const statusLabel =
+      r.status === 'accepted'
+        ? 'Accepted'
+        : r.status === 'rejected'
+        ? 'Rejected'
+        : (r.status === 'shortlisted' || r.is_shortlisted)
+        ? 'Shortlisted'
+        : 'In Review';
     return {
       id: r.id,
       freelancerId: r.freelancer_id,
       projectId: r.project_id,
+      clientId: r.client_id,
       projectTitle: r.project_title,
       clientName: publicClientLabel,
       appliedDate: r.created_at ? new Date(r.created_at).toISOString().split('T')[0] : 'Today',
-      status: r.status === 'pending' ? 'In Review' : (r.status === 'accepted' ? 'Accepted' : 'In Review'),
+      status: statusLabel,
+      rawStatus: r.status,
+      isShortlisted: Boolean(r.is_shortlisted || r.status === 'shortlisted'),
+      offerId: r.offer_id || null,
+      offerStatus: r.offer_status || null,
+      contractId: r.contract_id || null,
+      contractStatus: r.contract_status || null,
       bidAmount: r.proposed_price,
       type: (r.budget_type || 'fixed') === 'hourly' ? 'Hourly' : 'Fixed',
       coverLetter: r.cover_letter,
@@ -438,7 +463,7 @@ export async function fetchProposalsFromDb(freelancerId = null) {
 export async function fetchNotificationsFromDb(userId = null) {
   const db = getDbPool();
   let sql = `
-    SELECT id, user_id, title, content, type, is_read, created_at
+    SELECT id, user_id, title, content, type, link_url, project_id, proposal_id, offer_id, contract_id, milestone_id, is_read, created_at
     FROM notifications
   `;
   const params = [];
@@ -455,6 +480,12 @@ export async function fetchNotificationsFromDb(userId = null) {
     title: r.title,
     content: r.content,
     type: r.type,
+    linkUrl: r.link_url || null,
+    projectId: r.project_id || null,
+    proposalId: r.proposal_id || null,
+    offerId: r.offer_id || null,
+    contractId: r.contract_id || null,
+    milestoneId: r.milestone_id || null,
     isRead: r.is_read,
     createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()
   }));
@@ -1264,13 +1295,20 @@ export async function fetchClientWorkspaceFromDb(clientId) {
     fetchProjectsFromDb({ clientId: cid, includeAllStatuses: true }),
     db.query(
       `SELECT prop.id, prop.freelancer_id, prop.project_id, prop.cover_letter,
-              prop.proposed_price, prop.estimated_delivery, prop.status, prop.created_at,
+              prop.proposed_price, prop.estimated_delivery, prop.status,
+              COALESCE(prop.is_shortlisted, false) as is_shortlisted, prop.created_at,
               p.title as project_title, p.budget as project_budget, p.budget_type as project_budget_type,
               p.category as project_category, p.status as project_status,
               u.name as freelancer_name, u.email as freelancer_email, u.is_verified as freelancer_verified,
               pr.title as freelancer_title, pr.profile_image as freelancer_avatar,
               pr.hourly_rate as freelancer_hourly_rate, pr.skills as freelancer_skills,
-              pr.location as freelancer_location
+              pr.location as freelancer_location, pr.experience_years as freelancer_experience_years,
+              pr.availability as freelancer_availability, pr.bio as freelancer_bio,
+              pr.portfolio_url as freelancer_portfolio_url, pr.github_url as freelancer_github_url,
+              pr.linkedin_url as freelancer_linkedin_url,
+              (SELECT ROUND(AVG(rv.rating)::numeric, 1) FROM reviews rv WHERE rv.reviewee_id = u.id) as freelancer_rating,
+              (SELECT COUNT(*) FROM reviews rv WHERE rv.reviewee_id = u.id) as freelancer_review_count,
+              (SELECT COUNT(*) FROM contracts ct WHERE ct.freelancer_id = u.id AND ct.status IN ('active', 'completed')) as freelancer_projects_count
        FROM proposals prop
        JOIN projects p ON prop.project_id = p.id
        JOIN users u ON prop.freelancer_id = u.id
@@ -1281,15 +1319,15 @@ export async function fetchClientWorkspaceFromDb(clientId) {
     ),
     db.query(
       `SELECT c.id, c.client_id, c.freelancer_id, c.project_id, c.proposal_id,
-              c.status, c.start_date, c.expected_completion_date,
+              c.status, c.agreed_price, c.currency, c.latest_version_number, c.start_date, c.expected_completion_date,
               p.title as project_title, p.category as project_category, p.budget as project_budget,
               prop.proposed_price, prop.estimated_delivery,
               u.name as freelancer_name, u.email as freelancer_email,
               pr.title as freelancer_title, pr.profile_image as freelancer_avatar,
               (SELECT COUNT(*) FROM milestones m WHERE m.contract_id = c.id) as milestone_count,
-              (SELECT COUNT(*) FROM milestones m WHERE m.contract_id = c.id AND m.status = 'paid') as paid_milestone_count,
+              (SELECT COUNT(*) FROM milestones m WHERE m.contract_id = c.id AND (m.status = 'paid' OR m.payment_status = 'confirmed')) as paid_milestone_count,
               (SELECT COALESCE(SUM(m.amount), 0) FROM milestones m WHERE m.contract_id = c.id) as total_contract_value,
-              (SELECT COALESCE(SUM(m.amount), 0) FROM milestones m WHERE m.contract_id = c.id AND m.status = 'paid') as paid_value
+              (SELECT COALESCE(SUM(m.amount), 0) FROM milestones m WHERE m.contract_id = c.id AND (m.status = 'paid' OR m.payment_status = 'confirmed')) as paid_value
        FROM contracts c
        JOIN projects p ON c.project_id = p.id
        JOIN users u ON c.freelancer_id = u.id
@@ -1301,7 +1339,7 @@ export async function fetchClientWorkspaceFromDb(clientId) {
     ),
     db.query(
       `SELECT m.id, m.contract_id, m.title, m.description, m.amount,
-              m.deadline, m.status, m.submitted_at, m.approved_at,
+              m.deadline, m.status, m.payment_status, m.submitted_at, m.approved_at,
               p.id as project_id, p.title as project_title,
               u.id as freelancer_id, u.name as freelancer_name, pr.profile_image as freelancer_avatar
        FROM milestones m
@@ -1318,12 +1356,13 @@ export async function fetchClientWorkspaceFromDb(clientId) {
               pay.provider, pay.provider_tx_id, pay.status, pay.created_at,
               m.title as milestone_title,
               p.id as project_id, p.title as project_title,
-              u.name as freelancer_name
+              u.id as freelancer_id, u.name as freelancer_name, pr.profile_image as freelancer_avatar
        FROM payments pay
        JOIN contracts c ON pay.contract_id = c.id
        LEFT JOIN milestones m ON pay.milestone_id = m.id
        JOIN projects p ON c.project_id = p.id
        JOIN users u ON c.freelancer_id = u.id
+       LEFT JOIN profiles pr ON pr.user_id = u.id
        WHERE c.client_id = $1
        ORDER BY pay.created_at DESC, pay.id DESC`,
       [cid]
@@ -1354,11 +1393,25 @@ export async function fetchClientWorkspaceFromDb(clientId) {
       freelancerAvatar: r.freelancer_avatar || null,
       freelancerHourlyRate: r.freelancer_hourly_rate != null ? Number(r.freelancer_hourly_rate) : null,
       freelancerLocation: r.freelancer_location || null,
+      freelancerExperienceYears: r.freelancer_experience_years != null ? Number(r.freelancer_experience_years) : null,
+      freelancerAvailability: r.freelancer_availability || null,
+      freelancerBio: r.freelancer_bio || '',
+      freelancerPortfolioUrl: r.freelancer_portfolio_url || null,
+      freelancerGithubUrl: r.freelancer_github_url || null,
+      freelancerLinkedinUrl: r.freelancer_linkedin_url || null,
+      freelancerRating:
+        Number(r.freelancer_review_count || 0) > 0 && r.freelancer_rating != null
+          ? Number(Number(r.freelancer_rating).toFixed(1))
+          : null,
+      freelancerReviewCount: Number(r.freelancer_review_count || 0),
+      freelancerProjectsCount: Number(r.freelancer_projects_count || 0),
       freelancerSkills: skills,
       coverLetter: r.cover_letter || '',
       proposedPrice: Number(r.proposed_price || 0),
       estimatedDelivery: r.estimated_delivery || '',
-      status: r.status || 'pending',
+      status: r.status === 'shortlisted' ? 'pending' : (r.status || 'pending'),
+      rawStatus: r.status || 'pending',
+      isShortlisted: Boolean(r.is_shortlisted || r.status === 'shortlisted'),
       createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
     };
   });
@@ -1376,7 +1429,9 @@ export async function fetchClientWorkspaceFromDb(clientId) {
     projectCategory: r.project_category || 'General',
     projectBudget: Number(r.project_budget || 0),
     proposalId: r.proposal_id,
-    agreedAmount: Number(r.proposed_price || r.total_contract_value || r.project_budget || 0),
+    agreedAmount: Number(r.agreed_price || r.proposed_price || r.total_contract_value || r.project_budget || 0),
+    currency: r.currency || 'USD',
+    latestVersionNumber: Number(r.latest_version_number || 1),
     estimatedDelivery: r.estimated_delivery || null,
     status: r.status || 'active',
     milestoneCount: Number(r.milestone_count || 0),
@@ -1399,6 +1454,7 @@ export async function fetchClientWorkspaceFromDb(clientId) {
     amount: Number(r.amount || 0),
     deadline: r.deadline ? new Date(r.deadline).toISOString() : null,
     status: r.status || 'pending',
+    paymentStatus: r.payment_status || (r.status === 'paid' ? 'confirmed' : 'unpaid'),
     submittedAt: r.submitted_at ? new Date(r.submitted_at).toISOString() : null,
     approvedAt: r.approved_at ? new Date(r.approved_at).toISOString() : null,
   }));
@@ -1410,7 +1466,9 @@ export async function fetchClientWorkspaceFromDb(clientId) {
     milestoneTitle: r.milestone_title || 'Contract Payment',
     projectId: r.project_id,
     projectTitle: r.project_title,
+    freelancerId: r.freelancer_id,
     freelancerName: r.freelancer_name || 'Freelancer',
+    freelancerAvatar: r.freelancer_avatar || null,
     amount: Number(r.amount || 0),
     currency: r.currency || 'USD',
     provider: r.provider || 'escrow',
@@ -1545,6 +1603,64 @@ export async function respondToProposalInDb(proposalId, clientId, action) {
   return { success: true, status: action, contractId };
 }
 
+export async function toggleProposalShortlistInDb(proposalId, clientId, isShortlisted) {
+  const db = getDbPool();
+  const propId = parseInt(proposalId, 10);
+  const cid = parseInt(clientId, 10);
+  if (isNaN(propId) || isNaN(cid)) throw new Error('Invalid proposal or client ID');
+
+  const check = await db.query(
+    `SELECT prop.id, prop.freelancer_id, prop.project_id, prop.status,
+            COALESCE(prop.is_shortlisted, false) as is_shortlisted,
+            p.title as project_title
+     FROM proposals prop
+     JOIN projects p ON prop.project_id = p.id
+     WHERE prop.id = $1 AND p.client_id = $2
+     LIMIT 1`,
+    [propId, cid]
+  );
+  if (!check.rows.length) throw new Error('Proposal not found or unauthorized');
+  const row = check.rows[0];
+
+  const wasShortlisted = Boolean(row.is_shortlisted);
+  const nextVal = Boolean(isShortlisted);
+  let nextStatus = row.status || 'pending';
+
+  if (nextVal) {
+    if (nextStatus === 'pending' || nextStatus === 'shortlisted') {
+      nextStatus = 'shortlisted';
+    }
+    await db.query(
+      `UPDATE proposals SET is_shortlisted = true, status = $1, shortlisted_at = COALESCE(shortlisted_at, NOW()) WHERE id = $2`,
+      [nextStatus, propId]
+    );
+    if (!wasShortlisted) {
+      await db.query(
+        `INSERT INTO notifications (user_id, title, content, type, link_url, project_id, proposal_id, is_read, created_at)
+         VALUES ($1, $2, $3, 'proposal_shortlisted', $4, $5, $6, false, NOW())`,
+        [
+          row.freelancer_id,
+          'Proposal Shortlisted',
+          `Your proposal for "${row.project_title}" has been shortlisted by the client. Please note: shortlisting opens pre-contract discussion and does not mean you have been hired yet.`,
+          `/projects/${row.project_id}/discussion?proposal_id=${propId}`,
+          row.project_id,
+          propId,
+        ]
+      );
+    }
+  } else {
+    if (nextStatus === 'shortlisted') {
+      nextStatus = 'pending';
+    }
+    await db.query(
+      `UPDATE proposals SET is_shortlisted = false, status = $1 WHERE id = $2`,
+      [nextStatus, propId]
+    );
+  }
+
+  return { success: true, id: propId, status: nextStatus, isShortlisted: nextVal };
+}
+
 export async function createMilestoneInDb({ contractId, clientId, title, description, amount, deadline }) {
   const db = getDbPool();
   const cId = parseInt(contractId);
@@ -1618,6 +1734,272 @@ export async function approveMilestoneInDb(milestoneId, clientId) {
   return { success: true, payment: payRes.rows[0] };
 }
 
+function formatCheckoutResult(row) {
+  return {
+    success: true,
+    contractId: row.contract_id,
+    milestoneId: row.milestone_id,
+    payment: {
+      id: row.id,
+      contractId: row.contract_id,
+      milestoneId: row.milestone_id,
+      amount: Number(row.amount || 0),
+      currency: row.currency || 'USD',
+      provider: row.provider,
+      transactionId: row.provider_tx_id,
+      status: row.status || 'completed',
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+    },
+  };
+}
+
+export async function processCheckoutPaymentInDb({
+  clientId,
+  projectId,
+  proposalId = null,
+  contractId = null,
+  milestoneId = null,
+  amount,
+  title = '',
+  description = '',
+  paymentMethod = 'card',
+  providerTxId = null,
+}) {
+  const db = getDbPool();
+  const cid = parseInt(clientId, 10);
+  if (isNaN(cid) || cid <= 0) throw new Error('Valid client ID is required');
+
+  const allowedMethods = ['card', 'upi', 'bank', 'escrow', 'razorpay'];
+  const rawMethod = String(paymentMethod || 'card').toLowerCase().trim();
+  const provider = allowedMethods.includes(rawMethod) ? rawMethod : 'card';
+
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+
+    // A gateway payment must be recorded only once, even if verification is retried
+    if (providerTxId) {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [providerTxId]);
+      const recorded = await client.query(
+        `SELECT id, contract_id, milestone_id, amount, currency, provider, provider_tx_id, status, created_at
+         FROM payments WHERE provider_tx_id = $1 LIMIT 1`,
+        [providerTxId]
+      );
+      if (recorded.rows.length) {
+        await client.query('COMMIT');
+        return formatCheckoutResult(recorded.rows[0]);
+      }
+    }
+
+    let targetContractId = contractId ? parseInt(contractId, 10) : null;
+    let targetMilestoneId = milestoneId ? parseInt(milestoneId, 10) : null;
+    let targetProjectId = projectId ? parseInt(projectId, 10) : null;
+    let freelancerId = null;
+    let projectTitle = 'Project';
+    let newlyAcceptedProposalPrice = null;
+    let createdNewContractFromProposal = false;
+
+    if (targetContractId && !isNaN(targetContractId)) {
+      const cRes = await client.query(
+        `SELECT c.id, c.freelancer_id, c.project_id, p.title as project_title
+         FROM contracts c
+         JOIN projects p ON c.project_id = p.id
+         WHERE c.id = $1 AND c.client_id = $2
+         LIMIT 1`,
+        [targetContractId, cid]
+      );
+      if (!cRes.rows.length) throw new Error('Contract not found or unauthorized');
+      freelancerId = cRes.rows[0].freelancer_id;
+      targetProjectId = cRes.rows[0].project_id;
+      projectTitle = cRes.rows[0].project_title || 'Project';
+    } else if (proposalId) {
+      const propId = parseInt(proposalId, 10);
+      if (isNaN(propId)) throw new Error('Invalid proposal ID');
+      const pRes = await client.query(
+        `SELECT prop.id, prop.freelancer_id, prop.project_id, prop.proposed_price,
+                prop.estimated_delivery, p.title as project_title
+         FROM proposals prop
+         JOIN projects p ON prop.project_id = p.id
+         WHERE prop.id = $1 AND p.client_id = $2
+         LIMIT 1`,
+        [propId, cid]
+      );
+      if (!pRes.rows.length) throw new Error('Proposal not found or unauthorized');
+      const pRow = pRes.rows[0];
+      freelancerId = pRow.freelancer_id;
+      targetProjectId = pRow.project_id;
+      projectTitle = pRow.project_title || 'Project';
+      newlyAcceptedProposalPrice = Number(pRow.proposed_price || 0);
+
+      await client.query(`UPDATE proposals SET status = 'accepted' WHERE id = $1`, [propId]);
+
+      const existingContract = await client.query(
+        `SELECT id FROM contracts WHERE proposal_id = $1 LIMIT 1`,
+        [propId]
+      );
+      if (existingContract.rows.length) {
+        targetContractId = existingContract.rows[0].id;
+      } else {
+        const insContract = await client.query(
+          `INSERT INTO contracts (client_id, freelancer_id, project_id, proposal_id, status, start_date)
+           VALUES ($1, $2, $3, $4, 'active', NOW())
+           RETURNING id`,
+          [cid, freelancerId, targetProjectId, propId]
+        );
+        targetContractId = insContract.rows[0].id;
+        createdNewContractFromProposal = true;
+
+        await client.query(
+          `INSERT INTO notifications (user_id, title, content, type, is_read, created_at)
+           VALUES ($1, $2, $3, 'proposal', false, NOW())`,
+          [
+            freelancerId,
+            'Proposal Accepted!',
+            `Your proposal for "${projectTitle}" was accepted and an active contract has been created.`,
+          ]
+        );
+      }
+    } else if (!targetMilestoneId) {
+      throw new Error('Either a contract or proposal is required to process payment');
+    }
+
+    let payAmount = parseFloat(amount);
+    let finalTitle = String(title || '').trim();
+
+    if (targetMilestoneId && !isNaN(targetMilestoneId)) {
+      const mRes = await client.query(
+        `SELECT m.id, m.contract_id, m.title, m.amount, m.status,
+                c.freelancer_id, c.project_id, p.title as project_title
+         FROM milestones m
+         JOIN contracts c ON m.contract_id = c.id
+         JOIN projects p ON c.project_id = p.id
+         WHERE m.id = $1 AND c.client_id = $2
+         LIMIT 1`,
+        [targetMilestoneId, cid]
+      );
+      if (!mRes.rows.length) throw new Error('Milestone not found or unauthorized');
+      const mRow = mRes.rows[0];
+      if (mRow.status === 'paid') throw new Error('This milestone has already been paid');
+
+      targetContractId = mRow.contract_id;
+      freelancerId = mRow.freelancer_id;
+      targetProjectId = mRow.project_id;
+      projectTitle = mRow.project_title || projectTitle;
+      if (isNaN(payAmount) || payAmount <= 0) payAmount = Number(mRow.amount || 0);
+      if (isNaN(payAmount) || payAmount <= 0) throw new Error('Valid payment amount is required');
+      if (!finalTitle) finalTitle = mRow.title;
+
+      await client.query(
+        `UPDATE milestones SET status = 'paid', amount = $1, approved_at = NOW() WHERE id = $2`,
+        [payAmount, targetMilestoneId]
+      );
+    } else {
+      if (isNaN(payAmount) || payAmount <= 0) {
+        payAmount = newlyAcceptedProposalPrice || 0;
+      }
+      if (!payAmount || payAmount <= 0) {
+        throw new Error('Please enter a valid positive payment amount');
+      }
+      if (!finalTitle) {
+        finalTitle = createdNewContractFromProposal
+          ? `Contract Payment — ${projectTitle}`
+          : `Project Payment — ${projectTitle}`;
+      }
+      const descText =
+        String(description || '').trim() ||
+        `Paid via ${provider.toUpperCase()} checkout for ${projectTitle}`;
+
+      const msIns = await client.query(
+        `INSERT INTO milestones (contract_id, title, description, amount, status, approved_at)
+         VALUES ($1, $2, $3, $4, 'paid', NOW())
+         RETURNING id`,
+        [targetContractId, finalTitle, descText, payAmount]
+      );
+      targetMilestoneId = msIns.rows[0].id;
+
+      // If hiring with a partial deposit below full bid, queue remaining balance milestone cleanly
+      if (
+        createdNewContractFromProposal &&
+        newlyAcceptedProposalPrice > 0 &&
+        payAmount < newlyAcceptedProposalPrice
+      ) {
+        const remaining = Number((newlyAcceptedProposalPrice - payAmount).toFixed(2));
+        if (remaining > 0) {
+          await client.query(
+            `INSERT INTO milestones (contract_id, title, description, amount, status)
+             VALUES ($1, $2, $3, $4, 'pending')`,
+            [
+              targetContractId,
+              `Remaining Balance — ${projectTitle}`,
+              'Remaining agreed contract balance due upon delivery',
+              remaining,
+            ]
+          );
+        }
+      }
+    }
+
+    if (targetProjectId) {
+      await client.query(
+        `UPDATE projects SET status = 'in_progress', updated_at = NOW() WHERE id = $1 AND status = 'open'`,
+        [targetProjectId]
+      );
+    }
+
+    const txId = providerTxId || `PAY-${provider.toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+    const payIns = await client.query(
+      `INSERT INTO payments (contract_id, milestone_id, amount, currency, provider, provider_tx_id, status, created_at)
+       VALUES ($1, $2, $3, 'USD', $4, $5, 'completed', NOW())
+       RETURNING id, contract_id, milestone_id, amount, currency, provider, provider_tx_id, status, created_at`,
+      [targetContractId, targetMilestoneId, payAmount, provider, txId]
+    );
+
+    if (freelancerId) {
+      await client.query(
+        `INSERT INTO notifications (user_id, title, content, type, is_read, created_at)
+         VALUES ($1, $2, $3, 'payment', false, NOW())`,
+        [
+          freelancerId,
+          'Payment Received',
+          `$${payAmount.toLocaleString()} paid via ${provider.toUpperCase()} for "${finalTitle}" (${projectTitle}).`,
+        ]
+      );
+    }
+
+    await client.query('COMMIT');
+
+    return formatCheckoutResult(payIns.rows[0]);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function deleteMilestoneInDb(milestoneId, clientId) {
+  const db = getDbPool();
+  const mid = parseInt(milestoneId, 10);
+  const cid = parseInt(clientId, 10);
+  if (isNaN(mid) || isNaN(cid)) throw new Error('Invalid milestone or client ID');
+
+  const check = await db.query(
+    `SELECT m.id, m.status
+     FROM milestones m
+     JOIN contracts c ON m.contract_id = c.id
+     WHERE m.id = $1 AND c.client_id = $2
+     LIMIT 1`,
+    [mid, cid]
+  );
+  if (!check.rows.length) throw new Error('Milestone not found or unauthorized');
+  if (check.rows[0].status === 'paid') {
+    throw new Error('Paid milestones cannot be removed');
+  }
+
+  await db.query(`DELETE FROM milestones WHERE id = $1`, [mid]);
+  return { success: true, deletedId: mid };
+}
+
 export async function completeContractInDb(contractId, clientId) {
   const db = getDbPool();
   const cId = parseInt(contractId);
@@ -1636,4 +2018,105 @@ export async function completeContractInDb(contractId, clientId) {
   );
 
   return { success: true };
+}
+
+export async function createProposalInDb({
+  projectId,
+  freelancerId,
+  fallbackEmail = null,
+  coverLetter = '',
+  proposedPrice = null,
+  estimatedDelivery = '2 weeks',
+}) {
+  const db = getDbPool();
+  const pid = parseInt(projectId, 10);
+  if (isNaN(pid) || pid <= 0) {
+    const err = new Error('Valid project ID is required');
+    err.status = 400;
+    throw err;
+  }
+
+  let fid = freelancerId != null && !isNaN(parseInt(freelancerId, 10)) ? parseInt(freelancerId, 10) : null;
+  let freelancerRow = null;
+  if (fid && fid > 0) {
+    const fRes = await db.query(`SELECT id, name, role FROM users WHERE id = $1 LIMIT 1`, [fid]);
+    freelancerRow = fRes.rows[0] || null;
+  }
+  if (!freelancerRow && fallbackEmail) {
+    const fRes = await db.query(`SELECT id, name, role FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`, [fallbackEmail]);
+    freelancerRow = fRes.rows[0] || null;
+    if (freelancerRow) fid = freelancerRow.id;
+  }
+  if (!freelancerRow) {
+    const err = new Error('Please sign in with a valid freelancer account to submit a proposal');
+    err.status = 401;
+    throw err;
+  }
+
+  const pRes = await db.query(
+    `SELECT id, client_id, title, budget, status FROM projects WHERE id = $1 LIMIT 1`,
+    [pid]
+  );
+  if (!pRes.rows.length) {
+    const err = new Error('Project not found');
+    err.status = 404;
+    throw err;
+  }
+  const project = pRes.rows[0];
+  if (project.client_id === fid) {
+    const err = new Error('You cannot submit a proposal to your own project');
+    err.status = 400;
+    throw err;
+  }
+  if (project.status && project.status !== 'open') {
+    const err = new Error('This project is no longer accepting new proposals');
+    err.status = 400;
+    throw err;
+  }
+
+  const dup = await db.query(
+    `SELECT id FROM proposals WHERE freelancer_id = $1 AND project_id = $2 LIMIT 1`,
+    [fid, pid]
+  );
+  if (dup.rows.length) {
+    const err = new Error('You have already submitted a proposal for this project');
+    err.status = 409;
+    throw err;
+  }
+
+  const parsedNum = Number(String(proposedPrice ?? '').replace(/[^0-9.]/g, ''));
+  const cleanPrice =
+    Number.isFinite(parsedNum) && parsedNum > 0
+      ? parsedNum
+      : Number(project.budget) > 0
+      ? Number(project.budget)
+      : 400;
+  const cleanCover =
+    String(coverLetter || '').trim() || 'I am excited to submit my proposal for this project.';
+  const cleanDelivery = String(estimatedDelivery || '').trim() || '2 weeks';
+
+  const ins = await db.query(
+    `INSERT INTO proposals (freelancer_id, project_id, cover_letter, proposed_price, estimated_delivery, status, created_at)
+     VALUES ($1, $2, $3, $4, $5, 'pending', NOW())
+     RETURNING id, freelancer_id, project_id, proposed_price, estimated_delivery, status, created_at`,
+    [fid, pid, cleanCover, cleanPrice, cleanDelivery]
+  );
+
+  // Alert client asynchronously (ignore non-critical notification failure)
+  await db
+    .query(
+      `INSERT INTO notifications (user_id, title, content, type, is_read, created_at)
+       VALUES ($1, $2, $3, 'proposal', false, NOW())`,
+      [
+        project.client_id,
+        'New Proposal Received',
+        `${freelancerRow.name || 'A freelancer'} submitted a $${cleanPrice.toLocaleString()} proposal for "${project.title}".`,
+      ]
+    )
+    .catch(() => {});
+
+  return {
+    message: 'Proposal submitted successfully',
+    proposal: ins.rows[0],
+  };
 }

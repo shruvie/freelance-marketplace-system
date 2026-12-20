@@ -170,7 +170,8 @@ export default function SettingsPage() {
 
   return (
     <div className="max-w-5xl mx-auto pb-12 space-y-6">
-      {/* Header */}
+      {/* Header (client routes show the title in the top navbar) */}
+      {!isClient && (
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <Link
@@ -205,6 +206,7 @@ export default function SettingsPage() {
           </Link>
         </div>
       </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Navigation Card */}
@@ -231,6 +233,15 @@ export default function SettingsPage() {
               </button>
             );
           })}
+          {isClient && (
+            <Link
+              href="/client/profile"
+              className="w-full px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center gap-2.5 text-gray-600 hover:bg-[#F5F7F8] transition-colors"
+            >
+              <User className="w-4 h-4 shrink-0" />
+              View Profile
+            </Link>
+          )}
         </div>
 
         {/* Right Form Card */}

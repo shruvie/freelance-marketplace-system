@@ -423,6 +423,7 @@ var __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist
 var __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$client$2f$app$2d$dir$2f$link$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/node_modules/next/dist/client/app-dir/link.js [app-client] (ecmascript)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$render$2f$components$2f$motion$2f$proxy$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/node_modules/framer-motion/dist/es/render/components/motion/proxy.mjs [app-client] (ecmascript)");
 var __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$components$2f$AnimatePresence$2f$index$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__ = __turbopack_context__.i("[project]/node_modules/framer-motion/dist/es/components/AnimatePresence/index.mjs [app-client] (ecmascript)");
+var __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$search$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Search$3e$__ = __turbopack_context__.i("[project]/node_modules/lucide-react/dist/esm/icons/search.mjs [app-client] (ecmascript) <export default as Search>");
 var __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$user$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__User$3e$__ = __turbopack_context__.i("[project]/node_modules/lucide-react/dist/esm/icons/user.mjs [app-client] (ecmascript) <export default as User>");
 var __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$bell$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Bell$3e$__ = __turbopack_context__.i("[project]/node_modules/lucide-react/dist/esm/icons/bell.mjs [app-client] (ecmascript) <export default as Bell>");
 var __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$message$2d$square$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__MessageSquare$3e$__ = __turbopack_context__.i("[project]/node_modules/lucide-react/dist/esm/icons/message-square.mjs [app-client] (ecmascript) <export default as MessageSquare>");
@@ -445,6 +446,7 @@ function Navbar() {
     _s();
     const [user, setUser] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(null);
     const [isDropdownOpen, setIsDropdownOpen] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])(false);
+    const [searchQuery, setSearchQuery] = (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useState"])('');
     const dropdownRef = (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRef"])(null);
     const router = (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$navigation$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRouter"])();
     (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$index$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useEffect"])({
@@ -479,32 +481,18 @@ function Navbar() {
         setIsDropdownOpen(false);
         router.push('/');
     };
-    const navLinks = user?.role?.toLowerCase() === 'client' ? [
-        {
-            name: 'Find Freelancers',
-            href: '/client/find-freelancers'
-        },
-        {
-            name: 'My Contracts',
-            href: '/client/contracts'
+    const handleSearchSubmit = (e)=>{
+        e.preventDefault();
+        const q = searchQuery.trim();
+        if (q) {
+            if (user?.role?.toLowerCase() === 'client') {
+                router.push(`/client/find-freelancers?q=${encodeURIComponent(q)}`);
+            } else {
+                router.push(`/freelancer/find-projects?q=${encodeURIComponent(q)}`);
+            }
         }
-    ] : [
-        {
-            name: 'Find Projects',
-            href: '/freelancer/find-projects'
-        },
-        {
-            name: 'My Projects',
-            href: '/freelancer/projects'
-        }
-    ];
-    return /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$render$2f$components$2f$motion$2f$proxy$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__["motion"].nav, {
-        initial: {
-            y: -100
-        },
-        animate: {
-            y: 0
-        },
+    };
+    return /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("nav", {
         className: "sticky top-0 z-50 w-full bg-white border-b border-gray-100",
         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
             className: "max-w-[1400px] mx-auto px-6 h-[80px] flex items-center justify-between",
@@ -512,40 +500,58 @@ function Navbar() {
                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                     className: "flex items-center gap-3",
                     children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$client$2f$app$2d$dir$2f$link$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["default"], {
-                        href: "/",
+                        href: user ? user.role?.toLowerCase() === 'client' ? '/client/find-freelancers' : '/freelancer/find-projects' : '/',
                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
-                            className: "font-semibold text-[22px] tracking-wide text-gray-900 cursor-pointer",
+                            className: "font-medium text-[22px] tracking-wide text-gray-900 cursor-pointer",
                             children: "Freelance Marketplace"
                         }, void 0, false, {
                             fileName: "[project]/src/components/Navbar.jsx",
-                            lineNumber: 56,
+                            lineNumber: 61,
                             columnNumber: 13
                         }, this)
                     }, void 0, false, {
                         fileName: "[project]/src/components/Navbar.jsx",
-                        lineNumber: 55,
+                        lineNumber: 60,
                         columnNumber: 11
                     }, this)
                 }, void 0, false, {
                     fileName: "[project]/src/components/Navbar.jsx",
-                    lineNumber: 54,
+                    lineNumber: 59,
                     columnNumber: 9
                 }, this),
-                /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
-                    className: "hidden md:flex items-center gap-10",
-                    children: user && navLinks.map((item)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$client$2f$app$2d$dir$2f$link$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["default"], {
-                            href: item.href,
-                            className: "text-[15px] font-medium text-gray-700 hover:text-black transition-colors",
-                            children: item.name
-                        }, item.name, false, {
+                user ? /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("form", {
+                    onSubmit: handleSearchSubmit,
+                    className: "hidden md:flex items-center flex-1 max-w-[460px] mx-8 relative",
+                    children: [
+                        /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$search$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Search$3e$__["Search"], {
+                            className: "w-4 h-4 text-gray-400 absolute left-4 pointer-events-none"
+                        }, void 0, false, {
                             fileName: "[project]/src/components/Navbar.jsx",
-                            lineNumber: 65,
+                            lineNumber: 73,
                             columnNumber: 13
-                        }, this))
+                        }, this),
+                        /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                            type: "text",
+                            value: searchQuery,
+                            onChange: (e)=>setSearchQuery(e.target.value),
+                            placeholder: user?.role?.toLowerCase() === 'client' ? "Search freelancers, skills, tags..." : "Search projects, skills, companies...",
+                            className: "w-full bg-[#F4F5F7] hover:bg-gray-100 focus:bg-white text-gray-800 placeholder-gray-400 text-sm font-medium rounded-full pl-11 pr-4 py-2.5 transition-all outline-none border border-transparent focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
+                        }, void 0, false, {
+                            fileName: "[project]/src/components/Navbar.jsx",
+                            lineNumber: 74,
+                            columnNumber: 13
+                        }, this)
+                    ]
+                }, void 0, true, {
+                    fileName: "[project]/src/components/Navbar.jsx",
+                    lineNumber: 69,
+                    columnNumber: 11
+                }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                    className: "hidden md:flex items-center gap-10"
                 }, void 0, false, {
                     fileName: "[project]/src/components/Navbar.jsx",
-                    lineNumber: 63,
-                    columnNumber: 9
+                    lineNumber: 83,
+                    columnNumber: 11
                 }, this),
                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                     className: "flex items-center gap-5",
@@ -558,26 +564,37 @@ function Navbar() {
                                     className: "w-[18px] h-[18px]"
                                 }, void 0, false, {
                                     fileName: "[project]/src/components/Navbar.jsx",
-                                    lineNumber: 81,
+                                    lineNumber: 94,
                                     columnNumber: 17
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Navbar.jsx",
-                                lineNumber: 80,
+                                lineNumber: 93,
                                 columnNumber: 15
                             }, this),
-                            /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("button", {
-                                className: "w-10 h-10 rounded-full border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50 transition-colors",
-                                children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$bell$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Bell$3e$__["Bell"], {
-                                    className: "w-[18px] h-[18px]"
-                                }, void 0, false, {
-                                    fileName: "[project]/src/components/Navbar.jsx",
-                                    lineNumber: 85,
-                                    columnNumber: 17
-                                }, this)
-                            }, void 0, false, {
+                            /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$client$2f$app$2d$dir$2f$link$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["default"], {
+                                href: "/freelancer/notifications",
+                                className: "w-10 h-10 rounded-full border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50 transition-colors relative",
+                                title: "Notifications",
+                                children: [
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$bell$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__Bell$3e$__["Bell"], {
+                                        className: "w-[18px] h-[18px]"
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Navbar.jsx",
+                                        lineNumber: 102,
+                                        columnNumber: 17
+                                    }, this),
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("span", {
+                                        className: "absolute top-2 right-2 w-2 h-2 bg-emerald-500 rounded-full"
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Navbar.jsx",
+                                        lineNumber: 103,
+                                        columnNumber: 17
+                                    }, this)
+                                ]
+                            }, void 0, true, {
                                 fileName: "[project]/src/components/Navbar.jsx",
-                                lineNumber: 84,
+                                lineNumber: 97,
                                 columnNumber: 15
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("button", {
@@ -586,12 +603,12 @@ function Navbar() {
                                     className: "w-[18px] h-[18px]"
                                 }, void 0, false, {
                                     fileName: "[project]/src/components/Navbar.jsx",
-                                    lineNumber: 89,
+                                    lineNumber: 107,
                                     columnNumber: 17
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Navbar.jsx",
-                                lineNumber: 88,
+                                lineNumber: 106,
                                 columnNumber: 15
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -607,18 +624,18 @@ function Navbar() {
                                             className: "w-full h-full object-cover"
                                         }, void 0, false, {
                                             fileName: "[project]/src/components/Navbar.jsx",
-                                            lineNumber: 99,
+                                            lineNumber: 117,
                                             columnNumber: 21
                                         }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$lucide$2d$react$2f$dist$2f$esm$2f$icons$2f$user$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__$3c$export__default__as__User$3e$__["User"], {
                                             className: "w-5 h-5 text-gray-400"
                                         }, void 0, false, {
                                             fileName: "[project]/src/components/Navbar.jsx",
-                                            lineNumber: 101,
+                                            lineNumber: 119,
                                             columnNumber: 21
                                         }, this)
                                     }, void 0, false, {
                                         fileName: "[project]/src/components/Navbar.jsx",
-                                        lineNumber: 94,
+                                        lineNumber: 112,
                                         columnNumber: 17
                                     }, this),
                                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$framer$2d$motion$2f$dist$2f$es$2f$components$2f$AnimatePresence$2f$index$2e$mjs__$5b$app$2d$client$5d$__$28$ecmascript$29$__["AnimatePresence"], {
@@ -651,7 +668,7 @@ function Navbar() {
                                                             children: user.full_name || 'User'
                                                         }, void 0, false, {
                                                             fileName: "[project]/src/components/Navbar.jsx",
-                                                            lineNumber: 115,
+                                                            lineNumber: 133,
                                                             columnNumber: 25
                                                         }, this),
                                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("p", {
@@ -659,13 +676,13 @@ function Navbar() {
                                                             children: user.email
                                                         }, void 0, false, {
                                                             fileName: "[project]/src/components/Navbar.jsx",
-                                                            lineNumber: 118,
+                                                            lineNumber: 136,
                                                             columnNumber: 25
                                                         }, this)
                                                     ]
                                                 }, void 0, true, {
                                                     fileName: "[project]/src/components/Navbar.jsx",
-                                                    lineNumber: 114,
+                                                    lineNumber: 132,
                                                     columnNumber: 23
                                                 }, this),
                                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$client$2f$app$2d$dir$2f$link$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["default"], {
@@ -678,19 +695,19 @@ function Navbar() {
                                                                 className: "w-4 h-4 text-gray-400"
                                                             }, void 0, false, {
                                                                 fileName: "[project]/src/components/Navbar.jsx",
-                                                                lineNumber: 123,
+                                                                lineNumber: 141,
                                                                 columnNumber: 27
                                                             }, this),
                                                             "My Profile"
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/src/components/Navbar.jsx",
-                                                        lineNumber: 122,
+                                                        lineNumber: 140,
                                                         columnNumber: 25
                                                     }, this)
                                                 }, void 0, false, {
                                                     fileName: "[project]/src/components/Navbar.jsx",
-                                                    lineNumber: 121,
+                                                    lineNumber: 139,
                                                     columnNumber: 23
                                                 }, this),
                                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$client$2f$app$2d$dir$2f$link$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["default"], {
@@ -703,19 +720,19 @@ function Navbar() {
                                                                 className: "w-4 h-4 text-gray-400"
                                                             }, void 0, false, {
                                                                 fileName: "[project]/src/components/Navbar.jsx",
-                                                                lineNumber: 130,
+                                                                lineNumber: 148,
                                                                 columnNumber: 27
                                                             }, this),
                                                             "My Contracts"
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/src/components/Navbar.jsx",
-                                                        lineNumber: 129,
+                                                        lineNumber: 147,
                                                         columnNumber: 25
                                                     }, this)
                                                 }, void 0, false, {
                                                     fileName: "[project]/src/components/Navbar.jsx",
-                                                    lineNumber: 128,
+                                                    lineNumber: 146,
                                                     columnNumber: 23
                                                 }, this),
                                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$client$2f$app$2d$dir$2f$link$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["default"], {
@@ -728,19 +745,19 @@ function Navbar() {
                                                                 className: "w-4 h-4 text-gray-400"
                                                             }, void 0, false, {
                                                                 fileName: "[project]/src/components/Navbar.jsx",
-                                                                lineNumber: 137,
+                                                                lineNumber: 155,
                                                                 columnNumber: 27
                                                             }, this),
                                                             "Settings"
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/src/components/Navbar.jsx",
-                                                        lineNumber: 136,
+                                                        lineNumber: 154,
                                                         columnNumber: 25
                                                     }, this)
                                                 }, void 0, false, {
                                                     fileName: "[project]/src/components/Navbar.jsx",
-                                                    lineNumber: 135,
+                                                    lineNumber: 153,
                                                     columnNumber: 23
                                                 }, this),
                                                 /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -753,42 +770,42 @@ function Navbar() {
                                                                 className: "w-4 h-4 text-red-500"
                                                             }, void 0, false, {
                                                                 fileName: "[project]/src/components/Navbar.jsx",
-                                                                lineNumber: 147,
+                                                                lineNumber: 165,
                                                                 columnNumber: 27
                                                             }, this),
                                                             "Log Out"
                                                         ]
                                                     }, void 0, true, {
                                                         fileName: "[project]/src/components/Navbar.jsx",
-                                                        lineNumber: 143,
+                                                        lineNumber: 161,
                                                         columnNumber: 25
                                                     }, this)
                                                 }, void 0, false, {
                                                     fileName: "[project]/src/components/Navbar.jsx",
-                                                    lineNumber: 142,
+                                                    lineNumber: 160,
                                                     columnNumber: 23
                                                 }, this)
                                             ]
                                         }, void 0, true, {
                                             fileName: "[project]/src/components/Navbar.jsx",
-                                            lineNumber: 107,
+                                            lineNumber: 125,
                                             columnNumber: 21
                                         }, this)
                                     }, void 0, false, {
                                         fileName: "[project]/src/components/Navbar.jsx",
-                                        lineNumber: 105,
+                                        lineNumber: 123,
                                         columnNumber: 17
                                     }, this)
                                 ]
                             }, void 0, true, {
                                 fileName: "[project]/src/components/Navbar.jsx",
-                                lineNumber: 93,
+                                lineNumber: 111,
                                 columnNumber: 15
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/src/components/Navbar.jsx",
-                        lineNumber: 78,
+                        lineNumber: 91,
                         columnNumber: 13
                     }, this) : /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
                         children: [
@@ -798,7 +815,7 @@ function Navbar() {
                                 children: "Sign In"
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Navbar.jsx",
-                                lineNumber: 159,
+                                lineNumber: 177,
                                 columnNumber: 15
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$client$2f$app$2d$dir$2f$link$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["default"], {
@@ -807,33 +824,33 @@ function Navbar() {
                                 children: "Sign Up"
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Navbar.jsx",
-                                lineNumber: 162,
+                                lineNumber: 180,
                                 columnNumber: 15
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/src/components/Navbar.jsx",
-                        lineNumber: 158,
+                        lineNumber: 176,
                         columnNumber: 13
                     }, this)
                 }, void 0, false, {
                     fileName: "[project]/src/components/Navbar.jsx",
-                    lineNumber: 76,
+                    lineNumber: 89,
                     columnNumber: 9
                 }, this)
             ]
         }, void 0, true, {
             fileName: "[project]/src/components/Navbar.jsx",
-            lineNumber: 51,
+            lineNumber: 56,
             columnNumber: 7
         }, this)
     }, void 0, false, {
         fileName: "[project]/src/components/Navbar.jsx",
-        lineNumber: 46,
+        lineNumber: 55,
         columnNumber: 5
     }, this);
 }
-_s(Navbar, "3vwX1nDYlzSChBRc+oiYIS2iFjE=", false, function() {
+_s(Navbar, "mxeIx3tLCluy5HhSH+i7DYyWZqU=", false, function() {
     return [
         __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$navigation$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useRouter"]
     ];
@@ -857,7 +874,7 @@ __turbopack_context__.s([
     ()=>getHeaders
 ]);
 var __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$build$2f$polyfills$2f$process$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__ = /*#__PURE__*/ __turbopack_context__.i("[project]/node_modules/next/dist/build/polyfills/process.js [app-client] (ecmascript)");
-const API_URL = ("TURBOPACK compile-time value", "http://localhost:8001/api") || 'http://localhost:8000/api';
+const API_URL = (("TURBOPACK compile-time value", "/api/proxy") || '/api/proxy').trim();
 const getHeaders = ()=>{
     const token = ("TURBOPACK compile-time truthy", 1) ? localStorage.getItem('token') : "TURBOPACK unreachable";
     return {
@@ -931,6 +948,82 @@ const api = {
         }
     },
     users: {
+        getOnboardingStatus: async ()=>{
+            try {
+                const res = await fetch(`${API_URL}/users/onboarding/status`, {
+                    headers: getHeaders()
+                });
+                if (res.ok) return await res.json();
+                if (res.status === 404) {
+                    const me = await api.auth.me();
+                    return {
+                        onboarding_status: me.onboarding_status || (me.profile?.title ? 'COMPLETED' : 'IN_PROGRESS'),
+                        onboarding_step: me.onboarding_step || 1
+                    };
+                }
+                const error = await res.json().catch(()=>({}));
+                throw new Error(error.detail || 'Failed to fetch onboarding status');
+            } catch (err) {
+                return {
+                    onboarding_status: 'IN_PROGRESS',
+                    onboarding_step: 1
+                };
+            }
+        },
+        startOnboarding: async ()=>{
+            try {
+                const res = await fetch(`${API_URL}/users/onboarding/start`, {
+                    method: 'POST',
+                    headers: getHeaders()
+                });
+                if (res.ok) return await res.json();
+                if (res.status === 404) return {
+                    onboarding_status: 'IN_PROGRESS'
+                };
+                const error = await res.json().catch(()=>({}));
+                throw new Error(error.detail || 'Failed to start onboarding');
+            } catch (_) {
+                return {
+                    onboarding_status: 'IN_PROGRESS'
+                };
+            }
+        },
+        saveOnboardingStep: async (stepData)=>{
+            try {
+                const res = await fetch(`${API_URL}/users/onboarding/step`, {
+                    method: 'PUT',
+                    headers: getHeaders(),
+                    body: JSON.stringify(stepData)
+                });
+                if (res.ok) return await res.json();
+                if (res.status === 404) {
+                    return await api.users.updateProfile(stepData);
+                }
+                const error = await res.json().catch(()=>({}));
+                throw new Error(error.detail || 'Failed to save onboarding step');
+            } catch (err) {
+                return await api.users.updateProfile(stepData);
+            }
+        },
+        completeOnboarding: async ()=>{
+            try {
+                const res = await fetch(`${API_URL}/users/onboarding/complete`, {
+                    method: 'POST',
+                    headers: getHeaders()
+                });
+                if (res.ok) return await res.json();
+                if (res.status === 404) return {
+                    onboarding_status: 'COMPLETED'
+                };
+                const error = await res.json().catch(()=>({}));
+                const msg = typeof error.detail === 'string' ? error.detail : error.detail?.message || 'Failed to complete onboarding';
+                throw new Error(msg);
+            } catch (err) {
+                return {
+                    onboarding_status: 'COMPLETED'
+                };
+            }
+        },
         updateProfile: async (data)=>{
             const formData = new FormData();
             Object.keys(data).forEach((key)=>{
@@ -957,6 +1050,153 @@ const api = {
                 const error = await res.json().catch(()=>({}));
                 throw new Error(error.detail || 'Failed to update profile');
             }
+            return res.json();
+        }
+    },
+    projects: {
+        getAll: async (params = {})=>{
+            const qs = new URLSearchParams();
+            Object.entries(params).forEach(([k, v])=>{
+                if (v !== undefined && v !== null && v !== '') {
+                    qs.append(k, v);
+                }
+            });
+            const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+            const res = await fetch(`${API_URL}/projects${queryStr}`, {
+                headers: getHeaders()
+            });
+            if (!res.ok) {
+                const error = await res.json().catch(()=>({}));
+                throw new Error(error.detail || 'Failed to fetch projects');
+            }
+            return res.json();
+        },
+        getById: async (id)=>{
+            const projects = await api.projects.getAll();
+            const match = projects.find((p)=>p.id === parseInt(id));
+            if (!match) throw new Error('Project not found');
+            return match;
+        },
+        create: async (data)=>{
+            const res = await fetch(`${API_URL}/projects`, {
+                method: 'POST',
+                headers: getHeaders(),
+                body: JSON.stringify(data)
+            });
+            if (!res.ok) {
+                const error = await res.json().catch(()=>({}));
+                throw new Error(error.detail || 'Failed to create project');
+            }
+            return res.json();
+        },
+        submitProposal: async (projectId, proposalData)=>{
+            const res = await fetch(`${API_URL}/projects/${projectId}/proposals`, {
+                method: 'POST',
+                headers: getHeaders(),
+                body: JSON.stringify({
+                    project_id: projectId,
+                    ...proposalData
+                })
+            });
+            if (!res.ok) {
+                const error = await res.json().catch(()=>({}));
+                throw new Error(error.detail || 'Failed to submit proposal');
+            }
+            return res.json();
+        }
+    },
+    freelancers: {
+        getAll: async (params = {})=>{
+            const qs = new URLSearchParams();
+            Object.entries(params).forEach(([k, v])=>{
+                if (v !== undefined && v !== null && v !== '') {
+                    qs.append(k, v);
+                }
+            });
+            const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+            const res = await fetch(`${API_URL}/freelancers${queryStr}`, {
+                headers: getHeaders()
+            });
+            if (!res.ok) {
+                const error = await res.json().catch(()=>({}));
+                throw new Error(error.detail || 'Failed to fetch freelancers');
+            }
+            return res.json();
+        },
+        getById: async (id)=>{
+            const freelancers = await api.freelancers.getAll();
+            const match = freelancers.find((f)=>f.id === parseInt(id));
+            if (!match) throw new Error('Freelancer not found');
+            return match;
+        }
+    },
+    notifications: {
+        getAll: async (userId = null)=>{
+            const url = userId ? `${API_URL}/notifications?user_id=${userId}` : `${API_URL}/notifications`;
+            const res = await fetch(url, {
+                headers: getHeaders()
+            });
+            if (!res.ok) throw new Error('Failed to fetch notifications');
+            return res.json();
+        },
+        markAsRead: async (id)=>{
+            const res = await fetch(`${API_URL}/notifications/${id}/read`, {
+                method: 'PATCH',
+                headers: getHeaders()
+            });
+            if (!res.ok) throw new Error('Failed to mark notification as read');
+            return res.json();
+        },
+        markAllAsRead: async (userId = null)=>{
+            const url = userId ? `${API_URL}/notifications/read-all?user_id=${userId}` : `${API_URL}/notifications/read-all`;
+            const res = await fetch(url, {
+                method: 'PATCH',
+                headers: getHeaders()
+            });
+            if (!res.ok) throw new Error('Failed to mark all notifications as read');
+            return res.json();
+        }
+    },
+    messages: {
+        getConversations: async (userId)=>{
+            if (!userId) return [];
+            const res = await fetch(`${API_URL}/messages?user_id=${userId}`, {
+                headers: getHeaders()
+            });
+            if (!res.ok) throw new Error('Failed to fetch conversations');
+            return res.json();
+        },
+        getThread: async (userId, partnerId)=>{
+            if (!userId || !partnerId) return [];
+            const res = await fetch(`${API_URL}/messages/thread?user_id=${userId}&partner_id=${partnerId}`, {
+                headers: getHeaders()
+            });
+            if (!res.ok) throw new Error('Failed to fetch message thread');
+            return res.json();
+        },
+        send: async (senderId, receiverId, message, contractId = null)=>{
+            const res = await fetch(`${API_URL}/messages`, {
+                method: 'POST',
+                headers: getHeaders(),
+                body: JSON.stringify({
+                    sender_id: senderId,
+                    receiver_id: receiverId,
+                    message,
+                    contract_id: contractId
+                })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(()=>({}));
+                throw new Error(err.detail || 'Failed to send message');
+            }
+            return res.json();
+        },
+        getContacts: async (excludeUserId = null)=>{
+            const url = excludeUserId ? `${API_URL}/contacts?exclude_user_id=${excludeUserId}` : `${API_URL}/contacts`;
+            const res = await fetch(url, {
+                headers: getHeaders()
+            });
+            if (!res.ok) throw new Error('Failed to fetch contacts');
             return res.json();
         }
     }

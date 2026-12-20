@@ -26,7 +26,9 @@ export default function ClientMilestonesPage() {
         setForm(prev => ({ ...prev, contractId: String(ws.contracts[0].id) }));
       }
     } catch (err) {
-      toast.error(err.message || 'Failed to load milestones');
+      if (err?.message !== 'Not authenticated') {
+        toast.error(err.message || 'Failed to load milestones', { id: 'load-milestones-err' });
+      }
     } finally {
       setLoading(false);
     }
@@ -74,13 +76,6 @@ export default function ClientMilestonesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="bg-white border border-gray-200/80 rounded-2xl p-6">
-        <h1 className="text-[20px] font-medium text-gray-900">Milestones & Escrow</h1>
-        <p className="text-[13.5px] text-gray-500 mt-0.5">
-          Track deliverables across every active contract and release verified payouts.
-        </p>
-      </div>
-
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8 space-y-3">
           {loading ? (

@@ -17,9 +17,13 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import toast from 'react-hot-toast';
+import UnderlineTabs from '@/components/UnderlineTabs';
 
 export default function NotificationsPage() {
+  // On client routes the page title lives in the top navbar.
+  const isClientRoute = usePathname()?.startsWith('/client') ?? false;
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all'); // 'all' | 'unread'
@@ -70,14 +74,30 @@ export default function NotificationsPage() {
   const getNotificationIcon = (type) => {
     switch (type) {
       case 'proposal_accepted':
+      case 'offer_accepted':
+      case 'contract_activated':
+      case 'contract_closed':
+      case 'milestone_approved':
+      case 'amendment_approved':
         return <CheckCircle2 className="w-5 h-5 text-emerald-600" />;
+      case 'proposal_shortlisted':
       case 'new_invitation':
+      case 'discussion_message':
+      case 'offer_received':
+      case 'offer_counteroffered':
         return <Mail className="w-5 h-5 text-blue-600" />;
       case 'payment_received':
+      case 'payment_recorded':
+      case 'payment_confirmed':
         return <DollarSign className="w-5 h-5 text-emerald-600" />;
       case 'milestone_submitted':
+      case 'revision_requested':
+      case 'contract_changes_requested':
         return <Clock className="w-5 h-5 text-amber-600" />;
       case 'security_alert':
+      case 'contract_ready':
+      case 'contract_accepted_by_party':
+      case 'amendment_proposed':
         return <ShieldCheck className="w-5 h-5 text-purple-600" />;
       case 'review_received':
         return <Star className="w-5 h-5 text-yellow-500 fill-current" />;
@@ -89,13 +109,29 @@ export default function NotificationsPage() {
   const getNotificationBadgeColor = (type) => {
     switch (type) {
       case 'proposal_accepted':
+      case 'offer_accepted':
+      case 'contract_activated':
+      case 'contract_closed':
+      case 'milestone_approved':
+      case 'amendment_approved':
       case 'payment_received':
+      case 'payment_recorded':
+      case 'payment_confirmed':
         return 'bg-emerald-50 text-emerald-700';
+      case 'proposal_shortlisted':
       case 'new_invitation':
+      case 'discussion_message':
+      case 'offer_received':
+      case 'offer_counteroffered':
         return 'bg-blue-50 text-blue-700';
       case 'milestone_submitted':
+      case 'revision_requested':
+      case 'contract_changes_requested':
         return 'bg-amber-50 text-amber-700';
       case 'security_alert':
+      case 'contract_ready':
+      case 'contract_accepted_by_party':
+      case 'amendment_proposed':
         return 'bg-purple-50 text-purple-700';
       case 'review_received':
         return 'bg-yellow-50 text-yellow-800';
@@ -118,9 +154,10 @@ export default function NotificationsPage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto py-8 space-y-6">
-      
+    <div className={`max-w-4xl mx-auto space-y-6 ${isClientRoute ? 'pb-8' : 'py-8'}`}>
+
       {/* Header */}
+      {!isClientRoute && (
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
@@ -145,29 +182,27 @@ export default function NotificationsPage() {
           </button>
         )}
       </div>
+      )}
 
       {/* Filter Tabs */}
-      <div className="flex items-center gap-2 border-b border-gray-100 pb-3">
-        <button
-          onClick={() => setFilter('all')}
-          className={`px-4 py-1.5 rounded-full text-xs font-medium transition-all ${
-            filter === 'all'
-              ? 'bg-gray-900 text-white shadow-xs'
-              : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'
-          }`}
-        >
-          All ({notifications.length})
-        </button>
-        <button
-          onClick={() => setFilter('unread')}
-          className={`px-4 py-1.5 rounded-full text-xs font-medium transition-all ${
-            filter === 'unread'
-              ? 'bg-emerald-600 text-white shadow-xs'
-              : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'
-          }`}
-        >
-          Unread ({unreadCount})
-        </button>
+      <div className="flex items-center gap-2 border-b border-gray-100">
+        <UnderlineTabs
+          layoutId="notifications-page-tab"
+          value={filter}
+          onChange={setFilter}
+          tabs={[
+            { value: 'all', label: `All (${notifications.length})` },
+            { value: 'unread', label: `Unread (${unreadCount})` },
+          ]}
+        />
+        {isClientRoute && unreadCount > 0 && (
+          <button
+            onClick={handleMarkAllAsRead}
+            className="ml-auto mb-2 px-4 py-1.5 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5"
+          >
+            <Check className="w-3.5 h-3.5" /> Mark all as read
+          </button>
+        )}
       </div>
 
       {/* Notifications List */}
@@ -226,17 +261,34 @@ export default function NotificationsPage() {
 
                 <div className="flex items-center justify-between mt-3 pt-2">
                   <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${getNotificationBadgeColor(n.type)}`}>
-                    {n.type.replace('_', ' ').toUpperCase()}
+                    {(n.type || '').replace(/_/g, ' ').toUpperCase()}
                   </span>
 
-                  {!n.isRead && (
-                    <button
-                      onClick={() => handleMarkAsRead(n.id)}
-                      className="text-xs font-medium text-emerald-600 hover:text-emerald-700 hover:underline"
-                    >
-                      Mark as read
-                    </button>
-                  )}
+                  <div className="flex items-center gap-3">
+                    {n.linkUrl && (
+                      <Link
+                        href={
+                          n.linkUrl.startsWith('/projects/') || n.linkUrl.startsWith('/contracts/')
+                            ? `/${isClientRoute ? 'client' : 'freelancer'}${n.linkUrl}`
+                            : n.linkUrl
+                        }
+                        onClick={() => {
+                          if (!n.isRead) handleMarkAsRead(n.id);
+                        }}
+                        className="text-xs font-medium text-gray-700 hover:text-emerald-600 hover:underline"
+                      >
+                        Open Details →
+                      </Link>
+                    )}
+                    {!n.isRead && (
+                      <button
+                        onClick={() => handleMarkAsRead(n.id)}
+                        className="text-xs font-medium text-emerald-600 hover:text-emerald-700 hover:underline"
+                      >
+                        Mark as read
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </motion.div>

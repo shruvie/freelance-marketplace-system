@@ -17,7 +17,9 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
+import UnderlineTabs from './UnderlineTabs';
 
 const DRAWER_TRANSITION = {
   type: 'spring',
@@ -34,6 +36,7 @@ export default function NotificationSidebar({
   loading,
   onNotificationsChange,
 }) {
+  const router = useRouter();
   const [filter, setFilter] = useState('all'); // 'all' | 'unread'
   const [markingAll, setMarkingAll] = useState(false);
 
@@ -92,14 +95,31 @@ export default function NotificationSidebar({
   const getNotificationIcon = (type) => {
     switch (type) {
       case 'proposal_accepted':
+      case 'offer_accepted':
+      case 'contract_activated':
+      case 'contract_closed':
+      case 'milestone_approved':
+      case 'amendment_approved':
         return <CheckCircle2 className="w-4 h-4 text-emerald-600" />;
+      case 'proposal_shortlisted':
+        return <Sparkles className="w-4 h-4 text-blue-600" />;
       case 'new_invitation':
+      case 'discussion_message':
+      case 'offer_received':
+      case 'offer_counteroffered':
         return <Mail className="w-4 h-4 text-blue-600" />;
       case 'payment_received':
+      case 'payment_recorded':
+      case 'payment_confirmed':
         return <DollarSign className="w-4 h-4 text-emerald-600" />;
       case 'milestone_submitted':
+      case 'revision_requested':
+      case 'contract_changes_requested':
         return <Clock className="w-4 h-4 text-amber-600" />;
       case 'security_alert':
+      case 'contract_ready':
+      case 'contract_accepted_by_party':
+      case 'amendment_proposed':
         return <ShieldCheck className="w-4 h-4 text-purple-600" />;
       case 'review_received':
         return <Star className="w-4 h-4 text-amber-500 fill-current" />;
@@ -111,13 +131,29 @@ export default function NotificationSidebar({
   const getIconBg = (type) => {
     switch (type) {
       case 'proposal_accepted':
+      case 'offer_accepted':
+      case 'contract_activated':
+      case 'contract_closed':
+      case 'milestone_approved':
+      case 'amendment_approved':
       case 'payment_received':
+      case 'payment_recorded':
+      case 'payment_confirmed':
         return 'bg-emerald-50 text-emerald-600';
+      case 'proposal_shortlisted':
       case 'new_invitation':
+      case 'discussion_message':
+      case 'offer_received':
+      case 'offer_counteroffered':
         return 'bg-blue-50 text-blue-600';
       case 'milestone_submitted':
+      case 'revision_requested':
+      case 'contract_changes_requested':
         return 'bg-amber-50 text-amber-600';
       case 'security_alert':
+      case 'contract_ready':
+      case 'contract_accepted_by_party':
+      case 'amendment_proposed':
         return 'bg-purple-50 text-purple-600';
       case 'review_received':
         return 'bg-yellow-50 text-amber-500';
@@ -212,32 +248,16 @@ export default function NotificationSidebar({
               </div>
 
               {/* Filter Tabs */}
-              <div className="px-6 py-3 bg-[#F8F9FA] border-b border-gray-100 flex items-center justify-between">
-                <div className="inline-flex p-1 bg-gray-200/70 rounded-xl relative">
-                  {['all', 'unread'].map((tab) => {
-                    const active = filter === tab;
-                    return (
-                      <button
-                        key={tab}
-                        onClick={() => setFilter(tab)}
-                        className={`relative px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors z-10 cursor-pointer ${
-                          active ? 'text-gray-900' : 'text-gray-500 hover:text-gray-800'
-                        }`}
-                      >
-                        {active && (
-                          <motion.span
-                            layoutId="notifSidebarTab"
-                            transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                            className="absolute inset-0 bg-white rounded-lg shadow-xs -z-10"
-                          />
-                        )}
-                        {tab === 'all'
-                          ? `All (${notifications.length})`
-                          : `Unread (${unreadCount})`}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="px-6 pt-2 border-b border-gray-100 flex items-center justify-between">
+                <UnderlineTabs
+                  layoutId="notifSidebarTab"
+                  value={filter}
+                  onChange={setFilter}
+                  tabs={[
+                    { value: 'all', label: `All (${notifications.length})` },
+                    { value: 'unread', label: `Unread (${unreadCount})` },
+                  ]}
+                />
 
                 <Link
                   href={`/${rolePrefix}/notifications`}
@@ -294,6 +314,14 @@ export default function NotificationSidebar({
                         transition={{ duration: 0.22, delay: Math.min(index * 0.03, 0.2) }}
                         onClick={() => {
                           if (!n.isRead) handleMarkAsRead(n.id);
+                          if (n.linkUrl) {
+                            const target =
+                              n.linkUrl.startsWith('/projects/') || n.linkUrl.startsWith('/contracts/')
+                                ? `/${rolePrefix}${n.linkUrl}`
+                                : n.linkUrl;
+                            onClose();
+                            router.push(target);
+                          }
                         }}
                         className={`p-4 rounded-2xl transition-all cursor-pointer flex items-start gap-3.5 ${
                           n.isRead
@@ -334,13 +362,20 @@ export default function NotificationSidebar({
 
                           <div className="flex items-center justify-between mt-2.5">
                             <span className="text-[10px] font-medium text-gray-400 uppercase tracking-wider">
-                              {n.type?.replace('_', ' ')}
+                              {n.type?.replace(/_/g, ' ')}
                             </span>
-                            {!n.isRead && (
-                              <span className="text-[11px] font-medium text-emerald-600 hover:text-emerald-700">
-                                Mark read
-                              </span>
-                            )}
+                            <div className="flex items-center gap-2.5">
+                              {n.linkUrl && (
+                                <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-gray-600">
+                                  Open <ArrowUpRight className="w-3 h-3" />
+                                </span>
+                              )}
+                              {!n.isRead && (
+                                <span className="text-[11px] font-medium text-emerald-600 hover:text-emerald-700">
+                                  Mark read
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </motion.div>

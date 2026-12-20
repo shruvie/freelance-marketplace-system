@@ -3,13 +3,29 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, User, Bell, MessageSquare, Star, LogOut, FileText, Settings, Briefcase } from 'lucide-react';
+import { Search, User, Bell, MessageSquare, Star, LogOut, FileText, Settings, Briefcase, ArrowLeft } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useRouter, usePathname } from 'next/navigation';
 import NotificationSidebar from './NotificationSidebar';
 import MessagingSidebar from './MessagingSidebar';
 import SavedSidebar from './SavedSidebar';
 import AiAirOrb from './AiAirOrb';
+
+// Title and subtitle shown in the top bar for each client page.
+// The Overview page (/client/dashboard) keeps the "Welcome back" greeting.
+const CLIENT_PAGE_HEADINGS = {
+  '/client/messages': { title: 'Messages', sub: 'Chat with freelancers about your projects.' },
+  '/client/find-freelancers': { title: 'Find Talent', sub: 'Browse verified freelancers and invite them to your projects.' },
+  '/client/projects/new': { title: 'Post a Project', sub: 'Describe the work and freelancers can start sending proposals.', back: '/client/projects' },
+  '/client/projects': { title: 'Your Posted Projects', sub: 'Create scopes, monitor freelancer proposal volume, and manage hiring lifecycles.' },
+  '/client/proposals': { title: 'Proposals Received', sub: 'Compare cover letters, delivery timelines, and rates. Accepting a proposal creates an active contract.' },
+  '/client/contracts': { title: 'Contracts Management', sub: 'Review drafts, activate mutual agreements, track milestones, and close contracts.' },
+  '/client/milestones': { title: 'Milestones & Deliverables', sub: 'Track deliverables across every active contract and manage milestone approvals.' },
+  '/client/payments': { title: 'Payments & Billing', sub: 'Transparent ledger of recorded external transfers and freelancer payment confirmations.' },
+  '/client/notifications': { title: 'Notifications', sub: 'Updates on your projects, proposals and payments.' },
+  '/client/profile': { title: 'Company Profile', sub: 'How your company appears to freelancers.' },
+  '/client/settings': { title: 'Settings', sub: 'Manage your account, privacy and preferences.' },
+};
 
 export default function Navbar() {
   const [user, setUser] = useState(null);
@@ -25,6 +41,7 @@ export default function Navbar() {
   const [initialChatPartner, setInitialChatPartner] = useState(null);
 
   const dropdownRef = useRef(null);
+  const loadedTokenRef = useRef(null);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -48,19 +65,25 @@ export default function Navbar() {
   useEffect(() => {
     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
     if (!token) {
+      loadedTokenRef.current = null;
       setUser(null);
+      return;
+    }
+    if (loadedTokenRef.current === token && user) {
       return;
     }
     api.auth
       .me()
       .then((data) => {
+        loadedTokenRef.current = token;
         setUser(data);
         refreshCountsAndData(data);
       })
       .catch(() => {
+        loadedTokenRef.current = null;
         setUser(null);
       });
-  }, [refreshCountsAndData, pathname]);
+  }, [refreshCountsAndData, pathname, user]);
 
   // Listen for custom global triggers (e.g. open chat with client, or saved count changed)
   useEffect(() => {
@@ -104,6 +127,9 @@ export default function Navbar() {
 
   const handleSignOut = () => {
     localStorage.removeItem('token');
+    localStorage.removeItem('refresh_token');
+    api.auth.clearCache?.();
+    loadedTokenRef.current = null;
     setUser(null);
     setIsDropdownOpen(false);
     setActiveSidebar(null);
@@ -137,6 +163,8 @@ export default function Navbar() {
   const displayName = user?.full_name || user?.name || 'User';
   const isClient = user?.role?.toLowerCase() === 'client';
   const isClientArea = Boolean(user && (isClient || pathname?.startsWith('/client')));
+  const clientHeading = Object.entries(CLIENT_PAGE_HEADINGS)
+    .find(([path]) => pathname === path || pathname?.startsWith(`${path}/`))?.[1] || null;
 
   return (
     <>
@@ -144,14 +172,33 @@ export default function Navbar() {
         <div className="max-w-[1400px] mx-auto px-6 h-[76px] flex items-center justify-between gap-4">
           {/* Left: Welcome Line for Client Area; empty spacer otherwise */}
           {isClientArea ? (
-            <div className="min-w-0 flex flex-col justify-center">
-              <span className="text-[17px] sm:text-[19px] font-medium text-gray-900 tracking-tight truncate">
-                Welcome back, {displayName}
-              </span>
-              <p className="hidden xl:block text-[12px] text-gray-500 truncate mt-0.5">
-                Manage projects, review proposals, track contracts, and release milestone payments.
-              </p>
-            </div>
+            <motion.div
+              key={clientHeading ? clientHeading.title : 'welcome'}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2 }}
+              className="min-w-0 flex items-center gap-3"
+            >
+              {clientHeading?.back && (
+                <Link
+                  href={clientHeading.back}
+                  aria-label="Go back"
+                  className="w-9 h-9 shrink-0 rounded-md border border-gray-200 flex items-center justify-center text-gray-600 hover:text-gray-900 hover:bg-gray-50 transition-colors"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </Link>
+              )}
+              <div className="min-w-0 flex flex-col justify-center">
+                <span className="text-[17px] sm:text-[19px] font-medium text-gray-900 tracking-tight truncate">
+                  {clientHeading ? clientHeading.title : `Welcome back, ${displayName}`}
+                </span>
+                <p className="hidden md:block text-[12px] text-gray-500 truncate mt-0.5">
+                  {clientHeading
+                    ? clientHeading.sub
+                    : 'Manage projects, review proposals, track contracts, and release milestone payments.'}
+                </p>
+              </div>
+            </motion.div>
           ) : (
             <div />
           )}

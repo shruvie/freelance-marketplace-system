@@ -104,13 +104,7 @@ export default function ProjectDetailsPage({ params }) {
 
   const handleOpenProposal = () => {
     if (!project) return;
-    const targetName =
-      project.client?.companyVisibility === 'public' && project.client?.companyName
-        ? project.client.companyName
-        : project.client?.displayName || 'Client';
-    setProposalCover(
-      `Hi ${targetName},\n\nI reviewed the requirements for "${project.title}" and would love to help deliver it with clean, well-tested code and clear communication.`
-    );
+    setProposalCover('');
     setProposalSuccess(false);
     setShowProposalForm(true);
   };
@@ -120,11 +114,19 @@ export default function ProjectDetailsPage({ params }) {
     if (!project) return;
     setProposalSending(true);
     try {
+      const activeUser = user || (await api.auth.me().catch(() => null));
+      if (!activeUser?.id) {
+        toast.error('Please sign in to submit a proposal');
+        setProposalSending(false);
+        return;
+      }
+      if (!user) setUser(activeUser);
+
       await api.projects.submitProposal(project.id, {
-        proposed_price: parseFloat(proposalBid) || project.budget,
+        proposed_price: parseFloat(proposalBid) || project.budget || 400,
         estimated_delivery: proposalDelivery,
         cover_letter: proposalCover,
-        freelancer_id: user?.id || 1,
+        freelancer_id: activeUser.id,
       });
       setProposalSuccess(true);
       setAlreadyApplied(true);

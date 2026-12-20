@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
+import AuthShell from '@/components/AuthShell';
 import { motion } from 'framer-motion';
 import { api } from '@/lib/api';
 import { Eye, EyeOff } from 'lucide-react';
@@ -34,7 +34,7 @@ export default function Register() {
         try {
           const userData = await api.auth.me();
           if (userData.onboarding_status === 'COMPLETED') {
-            window.location.href = userData.role.toLowerCase() === 'client' ? '/client/find-freelancers' : '/freelancer/find-projects';
+            window.location.href = userData.role.toLowerCase() === 'client' ? '/client/dashboard' : '/freelancer/find-projects';
             return;
           }
         } catch (_) {}
@@ -82,22 +82,7 @@ export default function Register() {
   };
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-white flex">
-      {/* Left Image Section */}
-      <div className="hidden lg:flex lg:w-1/2 p-4">
-        <div className="relative w-full h-full rounded-3xl overflow-hidden bg-emerald-900">
-          <Image
-            src="/login/signup_Screen.jfif"
-            alt="Authentication Background"
-            fill
-            className="object-cover"
-            priority
-          />
-        </div>
-      </div>
-
-      {/* Right Form Section */}
-      <div className="w-full lg:w-1/2 flex flex-col justify-center px-8 sm:px-16 xl:px-24 py-12 h-full">
+    <AuthShell imageSrc="/login/signup_img.jpg">
         <motion.div
           initial={{ opacity: 0, x: 20 }}
           animate={{ opacity: 1, x: 0 }}
@@ -241,7 +226,6 @@ export default function Register() {
             </Link>
           </p>
         </motion.div>
-      </div>
-    </div>
+    </AuthShell>
   );
 }

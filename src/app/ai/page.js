@@ -333,6 +333,14 @@ export default function FullAiChatPage() {
 
     setSendingProposals(true);
     try {
+      const activeUser = user || (await api.auth.me().catch(() => null));
+      if (!activeUser?.id) {
+        toast.error('Please sign in to submit proposals');
+        setSendingProposals(false);
+        return;
+      }
+      if (!user) setUser(activeUser);
+
       await Promise.all(
         proposalTargets.map((proj) => {
           const personalizedCover =
@@ -343,7 +351,7 @@ export default function FullAiChatPage() {
             proposed_price: parseFloat(proposalBids[proj.id]) || proj.budget || 500,
             estimated_delivery: proposalDelivery,
             cover_letter: personalizedCover,
-            freelancer_id: user?.id || 1,
+            freelancer_id: activeUser.id,
           });
         })
       );
@@ -364,7 +372,7 @@ export default function FullAiChatPage() {
         clientLabel: proj.clientLabel,
       }));
       const chatSummary = await api.ai.recordApplied({
-        userId: user?.id,
+        userId: activeUser.id,
         conversationId: activeConversationId,
         submittedProjects: appliedPayload,
       }).catch(() => null);

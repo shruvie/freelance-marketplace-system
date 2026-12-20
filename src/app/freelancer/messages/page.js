@@ -6,17 +6,21 @@ import {
   MessageSquare,
   Search,
   Send,
-  Plus,
   CheckCheck,
   Loader2,
   User,
+  FolderKanban,
+  ArrowUpRight,
 } from 'lucide-react';
 import { api } from '@/lib/api';
+import Link from 'next/link';
 import toast from 'react-hot-toast';
 
 export default function MessagesPage() {
   const [user, setUser] = useState(null);
   const [conversations, setConversations] = useState([]);
+  const [projectDiscussions, setProjectDiscussions] = useState([]);
+  const [sidebarMode, setSidebarMode] = useState('chats'); // 'chats' | 'discussions'
   const [activePartner, setActivePartner] = useState(null);
   const [threadMessages, setThreadMessages] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -24,8 +28,6 @@ export default function MessagesPage() {
   const [messageInput, setMessageInput] = useState('');
   const [sending, setSending] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [showNewChat, setShowNewChat] = useState(false);
-  const [contacts, setContacts] = useState([]);
 
   const messagesEndRef = useRef(null);
 
@@ -36,10 +38,16 @@ export default function MessagesPage() {
         const me = await api.auth.me();
         setUser(me);
         if (me?.id) {
-          const convs = await api.messages.getConversations(me.id);
+          const [convs, discList] = await Promise.all([
+            api.messages.getConversations(me.id),
+            api.discussions.listMine().catch(() => []),
+          ]);
           setConversations(convs || []);
+          setProjectDiscussions(Array.isArray(discList) ? discList : []);
           if (convs?.length > 0) {
             selectPartner(convs[0], me.id);
+          } else if (discList?.length > 0) {
+            setSidebarMode('discussions');
           }
         }
       } catch (err) {
@@ -58,7 +66,6 @@ export default function MessagesPage() {
   const selectPartner = async (partner, currentUserId = user?.id) => {
     if (!currentUserId || !partner) return;
     setActivePartner(partner);
-    setShowNewChat(false);
     setLoadingThread(true);
     try {
       const msgs = await api.messages.getThread(currentUserId, partner.partnerId);
@@ -72,14 +79,6 @@ export default function MessagesPage() {
       toast.error('Failed to load conversation');
     } finally {
       setLoadingThread(false);
-    }
-  };
-
-  const handleShowNewChat = async () => {
-    setShowNewChat((prev) => !prev);
-    if (contacts.length === 0 && user?.id) {
-      const list = await api.messages.getContacts(user.id).catch(() => []);
-      setContacts(list || []);
     }
   };
 
@@ -160,28 +159,34 @@ export default function MessagesPage() {
     <div className="bg-white rounded-2xl overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-140px)] min-h-[540px]">
       {/* Left Conversation List */}
       <div className="md:col-span-4 border-r border-gray-100 flex flex-col h-full">
-        <div className="p-5 border-b border-gray-100 flex items-center justify-between">
-          <div>
-            <h1 className="text-lg font-medium text-gray-900">Messages</h1>
-            <p className="text-xs text-gray-400 font-medium">Direct conversations</p>
+        <div className="p-3 border-b border-gray-100 space-y-2.5">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F5F7F8]">
+            <button
+              type="button"
+              onClick={() => setSidebarMode('chats')}
+              className={`py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                sidebarMode === 'chats' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500 hover:text-gray-800'
+              }`}
+            >
+              Direct Chats ({conversations.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarMode('discussions')}
+              className={`py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                sidebarMode === 'discussions' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500 hover:text-gray-800'
+              }`}
+            >
+              Projects ({projectDiscussions.length})
+            </button>
           </div>
-          <button
-            onClick={handleShowNewChat}
-            className="p-2 bg-[#F5F7F8] hover:bg-emerald-50 text-emerald-600 rounded-xl transition-colors cursor-pointer"
-            title="Start new chat"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="p-3 border-b border-gray-100">
           <div className="relative">
             <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search chats..."
+              placeholder={sidebarMode === 'chats' ? 'Search chats...' : 'Search project discussions...'}
               className="w-full bg-[#F5F7F8] rounded-xl pl-10 pr-3 py-2 text-xs font-medium text-gray-800 placeholder-gray-400 outline-none focus:bg-white focus:ring-1 focus:ring-emerald-500 transition-all"
             />
           </div>
@@ -192,22 +197,60 @@ export default function MessagesPage() {
             <div className="py-12 flex justify-center">
               <Loader2 className="w-6 h-6 text-emerald-500 animate-spin" />
             </div>
-          ) : showNewChat ? (
-            contacts.map((person) => (
-              <button
-                key={person.partnerId}
-                onClick={() => selectPartner(person)}
-                className="w-full p-3 rounded-xl hover:bg-[#F5F7F8] flex items-center gap-3 text-left transition-colors cursor-pointer"
-              >
-                {renderAvatar(person)}
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-gray-900 truncate">
-                    {person.partnerName}
+          ) : sidebarMode === 'discussions' ? (
+            (() => {
+              const rolePrefix = user?.role?.toLowerCase() === 'client' ? 'client' : 'freelancer';
+              const q = searchQuery.toLowerCase();
+              const filteredDisc = projectDiscussions.filter(
+                (d) =>
+                  !q ||
+                  d.projectTitle?.toLowerCase().includes(q) ||
+                  d.partner?.name?.toLowerCase().includes(q)
+              );
+              if (filteredDisc.length === 0) {
+                return (
+                  <div className="py-16 text-center text-xs text-gray-400 font-medium">
+                    No project discussion workspaces yet.
                   </div>
-                  <div className="text-xs text-gray-500 truncate">{person.partnerTitle}</div>
-                </div>
-              </button>
-            ))
+                );
+              }
+              return filteredDisc.map((d) => (
+                <Link
+                  key={`${d.projectId}-${d.proposalId}`}
+                  href={`/${rolePrefix}/projects/${d.projectId}/discussion?proposal_id=${d.proposalId}${
+                    d.partner?.id && rolePrefix === 'client' ? `&freelancer_id=${d.partner.id}` : ''
+                  }`}
+                  className="block p-3 rounded-xl hover:bg-[#F5F7F8] border border-transparent hover:border-gray-200/70 transition-all space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-xs font-semibold text-gray-900 line-clamp-1">
+                      {d.projectTitle}
+                    </span>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  </div>
+                  <p className="text-[11px] text-gray-600 truncate">
+                    {d.partner?.name} · {d.proposalStatus}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {d.isShortlisted && (
+                      <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-medium">
+                        Shortlisted
+                      </span>
+                    )}
+                    {d.offerStatus && (
+                      <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 text-[10px] font-medium">
+                        Offer: {d.offerStatus.replace(/_/g, ' ')}
+                      </span>
+                    )}
+                    {d.contractStatus && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-medium">
+                        Contract: {d.contractStatus.replace(/_/g, ' ')}
+                      </span>
+                    )}
+                  </div>
+                </Link>
+              ));
+            })()
           ) : filteredConversations.length === 0 ? (
             <div className="py-16 text-center text-xs text-gray-400 font-medium">
               No conversations found.

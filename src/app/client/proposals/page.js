@@ -13,6 +13,7 @@ import {
   Inbox,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import UnderlineTabs from '@/components/UnderlineTabs';
 
 function ClientProposalsContent() {
   const searchParams = useSearchParams();
@@ -35,7 +36,9 @@ function ClientProposalsContent() {
       setProposals(ws?.proposals || []);
       setProjects(ws?.projects || []);
     } catch (err) {
-      toast.error(err.message || 'Failed to load proposals');
+      if (err?.message !== 'Not authenticated') {
+        toast.error(err.message || 'Failed to load proposals', { id: 'load-proposals-err' });
+      }
     } finally {
       setLoading(false);
     }
@@ -88,18 +91,24 @@ function ClientProposalsContent() {
 
   return (
     <div className="space-y-6">
-      <div className="bg-white border border-gray-200/80 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-[20px] font-medium text-gray-900">Proposals Received</h1>
-          <p className="text-[13.5px] text-gray-500 mt-0.5">
-            Compare cover letters, delivery timelines, and rates. Accepting a proposal immediately provisions an active contract.
-          </p>
-        </div>
+      {/* Status Filter Pills + Project Filter */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <UnderlineTabs
+          layoutId="proposals-status-tab"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          tabs={[
+            { value: 'all', label: 'All' },
+            { value: 'pending', label: 'Pending' },
+            { value: 'accepted', label: 'Accepted' },
+            { value: 'rejected', label: 'Rejected' },
+          ]}
+        />
 
         <select
           value={projectFilter}
           onChange={(e) => setProjectFilter(e.target.value)}
-          className="px-4 py-2 rounded-full bg-[#F5F7F8] border border-gray-200/80 text-[13px] font-medium text-gray-800 focus:outline-none focus:border-emerald-600"
+          className="w-full sm:w-auto sm:max-w-xs px-4 py-2 rounded-full bg-[#F5F7F8] border border-gray-200/80 text-[13px] font-medium text-gray-800 focus:outline-none focus:border-emerald-600"
         >
           <option value="all">All Projects ({proposals.length})</option>
           {projects.map((p) => (
@@ -108,24 +117,6 @@ function ClientProposalsContent() {
             </option>
           ))}
         </select>
-      </div>
-
-      {/* Status Filter Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-        {['all', 'pending', 'accepted', 'rejected'].map((st) => (
-          <button
-            key={st}
-            type="button"
-            onClick={() => setStatusFilter(st)}
-            className={`px-4 py-1.5 rounded-full text-[12.5px] font-medium capitalize border transition-colors ${
-              statusFilter === st
-                ? 'bg-emerald-50 border-emerald-200/80 text-emerald-700'
-                : 'bg-white border-gray-200/80 text-gray-600 hover:bg-[#F5F7F8]'
-            }`}
-          >
-            {st}
-          </button>
-        ))}
       </div>
 
       {loading ? (

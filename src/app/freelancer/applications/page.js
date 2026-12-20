@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Search, Filter, Briefcase, Clock, CheckCircle, XCircle, Loader2, ArrowUpRight } from 'lucide-react';
+import { Search, Filter, Briefcase, Clock, CheckCircle, XCircle, Loader2, ArrowUpRight, MessageSquare, FileText, ShieldCheck, Sparkles } from 'lucide-react';
 import { api } from '@/lib/api';
 import Link from 'next/link';
 
@@ -41,6 +41,8 @@ export default function FreelancerApplications() {
     switch (status) {
       case 'Accepted':
         return 'bg-emerald-50 text-emerald-700 border-emerald-200/80';
+      case 'Shortlisted':
+        return 'bg-blue-50 text-blue-700 border-blue-200/80';
       case 'Rejected':
         return 'bg-red-50 text-red-700 border-red-200/80';
       case 'In Review':
@@ -54,6 +56,8 @@ export default function FreelancerApplications() {
     switch (status) {
       case 'Accepted':
         return <CheckCircle className="w-3.5 h-3.5 mr-1" />;
+      case 'Shortlisted':
+        return <Sparkles className="w-3.5 h-3.5 mr-1" />;
       case 'Rejected':
         return <XCircle className="w-3.5 h-3.5 mr-1" />;
       case 'In Review':
@@ -102,6 +106,7 @@ export default function FreelancerApplications() {
               className="bg-white border border-gray-200/80 rounded-xl px-4 py-2 text-sm font-medium focus:outline-none focus:border-emerald-500 cursor-pointer"
             >
               <option value="All">All Statuses</option>
+              <option value="Shortlisted">Shortlisted</option>
               <option value="In Review">In Review</option>
               <option value="Accepted">Accepted</option>
               <option value="Rejected">Rejected</option>
@@ -168,13 +173,47 @@ export default function FreelancerApplications() {
                       &ldquo;{app.coverLetter}&rdquo;
                     </p>
                   )}
+                  {app.status === 'Shortlisted' && !app.contractId && (
+                    <p className="text-[11px] font-medium text-blue-700 bg-blue-50/70 border border-blue-200/70 inline-block px-2.5 py-1 rounded-lg mt-1">
+                      Shortlisted — pre-contract discussion open (not hired yet until mutual contract acceptance)
+                    </p>
+                  )}
                 </div>
 
-                <div className="flex items-center justify-between md:justify-end gap-5 border-t md:border-t-0 pt-3 md:pt-0 shrink-0">
-                  <div className="text-right">
+                <div className="flex flex-wrap items-center justify-between md:justify-end gap-2.5 border-t md:border-t-0 pt-3 md:pt-0 shrink-0">
+                  <div className="text-right mr-2">
                     <div className="text-base font-medium text-gray-900">${app.bidAmount}</div>
-                    <div className="text-xs text-gray-400 font-medium">{app.type} Price</div>
+                    <div className="text-xs text-gray-400 font-medium">{app.type || 'Fixed'} Price</div>
                   </div>
+                  {(app.isShortlisted || app.status === 'Shortlisted' || app.offerId || app.contractId) && (
+                    <Link
+                      href={`/freelancer/projects/${app.projectId}/discussion?proposal_id=${app.id}`}
+                      className="inline-flex items-center gap-1 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-medium transition-colors"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" /> Discussion
+                    </Link>
+                  )}
+                  {app.offerId && (
+                    <Link
+                      href={`/freelancer/projects/${app.projectId}/offers?offer_id=${app.offerId}&proposal_id=${app.id}`}
+                      className="inline-flex items-center gap-1 px-3.5 py-2 border border-gray-200 hover:bg-gray-50 text-gray-800 rounded-xl text-xs font-medium transition-colors"
+                    >
+                      <FileText className="w-3.5 h-3.5" /> Offer
+                    </Link>
+                  )}
+                  {app.contractId && (
+                    <Link
+                      href={
+                        app.contractStatus === 'pending_acceptance' || app.contractStatus === 'revision_requested'
+                          ? `/freelancer/contracts/${app.contractId}/review`
+                          : `/freelancer/contracts/${app.contractId}`
+                      }
+                      className="inline-flex items-center gap-1 px-3.5 py-2 bg-gray-900 hover:bg-gray-800 text-white rounded-xl text-xs font-medium transition-colors"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {app.contractStatus === 'pending_acceptance' ? 'Review Contract' : 'Contract'}
+                    </Link>
+                  )}
                   <Link
                     href={`/projects/${app.projectId}`}
                     className="px-3.5 py-2 bg-[#F5F7F8] hover:bg-gray-200/70 text-gray-700 rounded-xl text-xs font-medium transition-colors"

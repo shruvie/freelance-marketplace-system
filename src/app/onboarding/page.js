@@ -1,10 +1,13 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import Image from 'next/image';
+import AuthShell from '@/components/AuthShell';
+import CountrySelect from '@/components/CountrySelect';
 import { Camera, MapPin, ArrowRight, Check, X } from 'lucide-react';
 import { api } from '@/lib/api';
+import { searchPlaces } from '@/lib/places';
+import { DEFAULT_COUNTRY, findCountryByName } from '@/lib/countries';
 import toast from 'react-hot-toast';
 
 const PROFESSIONAL_TITLES = [
@@ -22,13 +25,109 @@ const SKILLS_LIST = [
   "Copywriting", "Project Management", "Agile", "Scrum", "Business Analysis", "Quality Assurance", "Testing"
 ];
 
+
+// ---------------------------------------------------------
+// CLIENT ONBOARDING OPTIONS
+// ---------------------------------------------------------
+const CLIENT_STEP_COUNT = 5;
+const FREELANCER_STEP_COUNT = 7;
+
+const CLIENT_TYPES = [
+  { id: 'Individual', label: 'Individual', desc: 'Hiring for a personal or side project' },
+  { id: 'Startup', label: 'Startup', desc: 'An early-stage team building a product' },
+  { id: 'Small Business', label: 'Small business', desc: 'An established business with a small team' },
+  { id: 'Company/Organization', label: 'Company or organisation', desc: 'A larger company, institution or non-profit' },
+  { id: 'Agency', label: 'Agency', desc: 'Hiring on behalf of your own clients' },
+];
+
+const INDUSTRIES = [
+  'Technology & Software', 'E-commerce & Retail', 'Finance & Fintech', 'Healthcare', 'Education',
+  'Marketing & Advertising', 'Media & Entertainment', 'Real Estate', 'Manufacturing',
+  'Logistics & Transport', 'Hospitality & Travel', 'Non-profit', 'Other',
+];
+
+const COMPANY_SIZES = [
+  { value: '1-10', label: '1–10 people' },
+  { value: '11-50', label: '11–50 people' },
+  { value: '51-200', label: '51–200 people' },
+  { value: '201+', label: '201+ people' },
+];
+
+const HIRING_SERVICES = [
+  'Web Development', 'Mobile Apps', 'UI/UX Design', 'AI & Machine Learning', 'Data & Analytics',
+  'DevOps & Cloud', 'Content Writing', 'Marketing & SEO', 'Graphic Design', 'Video & Animation',
+  'Virtual Assistance', 'Other',
+];
+
+const PROJECT_DURATIONS = ['Less than 1 month', '1-3 months', '3-6 months', '6+ months', 'Ongoing'];
+
+const EXPERIENCE_LEVELS = [
+  { id: 'Entry', desc: 'Lower rates, simpler tasks' },
+  { id: 'Intermediate', desc: 'Solid experience, fair rates' },
+  { id: 'Expert', desc: 'Top specialists for complex work' },
+];
+
+const LOCATION_PREFS = ['Anywhere', 'My country', 'Similar time zone'];
+const COMMUNICATION_PREFS = ['Chat', 'Email', 'Video calls', 'No preference'];
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'INR', 'AUD', 'CAD'];
+
+const TIME_ZONES = (() => {
+  try {
+    return typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+  } catch (_) {
+    return [];
+  }
+})();
+
+const INPUT_CLS = 'block w-full sm:text-sm border-gray-200 rounded-md py-2.5 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400';
+
+function FieldLabel({ children, required = false, hint }) {
+  return (
+    <label className="flex items-baseline justify-between text-sm font-semibold text-gray-700 mb-2">
+      <span>
+        {children}
+        {required && <span className="text-[#34C759] ml-0.5">*</span>}
+      </span>
+      {hint && <span className="text-[11.5px] font-normal text-gray-400">{hint}</span>}
+    </label>
+  );
+}
+
+function ChoiceRow({ label, options, value, onChange }) {
+  return (
+    <div>
+      <FieldLabel>{label}</FieldLabel>
+      <div className="flex flex-wrap gap-2">
+        {options.map(option => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => onChange(option)}
+            className={`px-3.5 py-2 rounded-full border text-[13px] font-medium transition-colors ${
+              value === option ? 'border-[#34C759] bg-green-50 text-gray-900' : 'border-gray-200 text-gray-600 hover:border-gray-300'
+            }`}
+          >
+            {option}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function normalizeWebsite(url) {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return '';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
 export default function Onboarding() {
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [savingStep, setSavingStep] = useState(false);
   const [step, setStep] = useState(1);
   const [userRole, setUserRole] = useState('freelancer'); // Default, will fetch
-  const totalSteps = 7;
+  const totalSteps = userRole === 'client' ? CLIENT_STEP_COUNT : FREELANCER_STEP_COUNT;
 
   const [formData, setFormData] = useState({
     profile_picture: null,
@@ -61,20 +160,21 @@ export default function Onboarding() {
     company_size: '',
     website: '',
     company_description: '',
-    hiring_services: '',
+    hiring_services: [],
     project_duration: '',
     freelancers_needed: '',
     preferred_experience_level: '',
     freelancer_location_pref: '',
     communication_pref: '',
-    country: '',
-    currency: '',
+    country: DEFAULT_COUNTRY,
+    currency: 'USD',
     payment_method: ''
   });
 
   const [locationSuggestions, setLocationSuggestions] = useState([]);
   const [showLocationSuggestions, setShowLocationSuggestions] = useState(false);
   const [locationTimeout, setLocationTimeout] = useState(null);
+  const locationRequestRef = useRef(null);
 
   const [showTitleSuggestions, setShowTitleSuggestions] = useState(false);
   const [skillInput, setSkillInput] = useState('');
@@ -110,23 +210,31 @@ export default function Onboarding() {
     }
 
     const timeout = setTimeout(async () => {
+      locationRequestRef.current?.abort();
+      const controller = new AbortController();
+      locationRequestRef.current = controller;
       try {
-        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(value)}&limit=5`);
-        if (res.ok) {
-          const data = await res.json();
-          setLocationSuggestions(Array.isArray(data) ? data : []);
-        }
-      } catch (_) {
-        setLocationSuggestions([]);
+        // Clients pick a country first, so their search is limited to it.
+        const countryCode = userRole === 'client' ? findCountryByName(formData.country)?.code : undefined;
+        const places = await searchPlaces(value, { countryCode, signal: controller.signal });
+        setLocationSuggestions(places);
+      } catch (err) {
+        if (err.name !== 'AbortError') setLocationSuggestions([]);
       }
-    }, 350);
+    }, 250);
 
     setLocationTimeout(timeout);
   };
 
-  const selectLocation = (displayName) => {
-    setFormData(prev => ({ ...prev, location: displayName }));
+  const selectLocation = (displayName, country) => {
+    setFormData(prev => ({ ...prev, location: displayName, country: country || prev.country }));
+    setLocationSuggestions([]);
     setShowLocationSuggestions(false);
+  };
+
+  const handleCountryChange = (country) => {
+    setFormData(prev => (prev.country === country ? prev : { ...prev, country, location: '' }));
+    setLocationSuggestions([]);
   };
 
   useEffect(() => {
@@ -139,7 +247,7 @@ export default function Onboarding() {
         // 1. If user already completed onboarding, redirect to dashboard directly
         if (data.onboarding_status === 'COMPLETED') {
           if (data.role.toLowerCase() === 'client') {
-            window.location.href = '/client/find-freelancers';
+            window.location.href = '/client/dashboard';
           } else {
             window.location.href = '/freelancer/find-projects';
           }
@@ -155,7 +263,8 @@ export default function Onboarding() {
 
         // 3. Restore persisted progress and prefill form data
         if (data.onboarding_step && data.onboarding_step >= 1) {
-          setStep(Math.min(data.onboarding_step, totalSteps));
+          const roleSteps = data.role.toLowerCase() === 'client' ? CLIENT_STEP_COUNT : FREELANCER_STEP_COUNT;
+          setStep(Math.min(data.onboarding_step, roleSteps));
         }
 
         if (data.profile) {
@@ -180,7 +289,7 @@ export default function Onboarding() {
             expected_hours: data.profile.expected_hours || '',
             // Client
             phone: data.profile.phone || '',
-            timezone: data.profile.timezone || '',
+            timezone: data.profile.timezone || (Intl.DateTimeFormat().resolvedOptions().timeZone || ''),
             client_type: data.profile.client_type || '',
             company_name: data.profile.company_name || '',
             is_company_public: data.profile.is_company_public !== false,
@@ -188,14 +297,16 @@ export default function Onboarding() {
             company_size: data.profile.company_size || '',
             website: data.profile.website || '',
             company_description: data.profile.company_description || '',
-            hiring_services: data.profile.services_offered || '',
+            hiring_services: data.profile.services_offered
+              ? String(data.profile.services_offered).split(',').map(v => v.trim()).filter(Boolean)
+              : [],
             project_duration: data.profile.project_duration || '',
             freelancers_needed: data.profile.freelancers_needed ? String(data.profile.freelancers_needed) : '',
             preferred_experience_level: data.profile.preferred_experience_level || '',
             freelancer_location_pref: data.profile.freelancer_location_pref || '',
             communication_pref: data.profile.communication_pref || '',
-            country: data.profile.country || '',
-            currency: data.profile.currency || '',
+            country: findCountryByName(data.profile.country)?.name || DEFAULT_COUNTRY,
+            currency: data.profile.currency || 'USD',
             payment_method: data.profile.payment_method || ''
           }));
         }
@@ -214,38 +325,41 @@ export default function Onboarding() {
 
   const getStepData = (currentStep) => {
     if (userRole === 'client') {
+      const isIndividual = formData.client_type === 'Individual';
       switch (currentStep) {
         case 1:
-          return { location: formData.location, phone: formData.phone, timezone: formData.timezone };
-        case 2:
           return { client_type: formData.client_type };
+        case 2:
+          return {
+            company_name: isIndividual ? null : formData.company_name.trim(),
+            is_company_public: isIndividual ? true : formData.is_company_public,
+            industry: formData.industry,
+            company_size: isIndividual ? '' : formData.company_size,
+            website: normalizeWebsite(formData.website),
+            company_description: formData.company_description.trim(),
+          };
         case 3:
           return {
-            company_name: formData.client_type === 'Individual' ? null : (formData.company_name || null),
-            is_company_public: formData.is_company_public,
-            industry: formData.industry,
-            company_size: formData.company_size,
-            website: formData.website,
-            company_description: formData.company_description
+            location: formData.location.trim(),
+            country: formData.country,
+            timezone: formData.timezone,
+            phone: formData.phone.trim(),
           };
         case 4:
-          return { services_offered: formData.hiring_services || formData.services_offered };
-        case 5:
           return {
+            services_offered: formData.hiring_services.join(', '),
+            skills: formData.skills,
+            preferred_project_type: formData.preferred_project_type,
+            min_budget: formData.min_budget ? parseFloat(formData.min_budget) : null,
+            currency: formData.currency,
             project_duration: formData.project_duration,
-            freelancers_needed: formData.freelancers_needed ? parseInt(formData.freelancers_needed, 10) : null
+            freelancers_needed: formData.freelancers_needed ? parseInt(formData.freelancers_needed, 10) : null,
           };
-        case 6:
+        case 5:
           return {
             preferred_experience_level: formData.preferred_experience_level,
             freelancer_location_pref: formData.freelancer_location_pref,
-            communication_pref: formData.communication_pref
-          };
-        case 7:
-          return {
-            country: formData.country,
-            currency: formData.currency,
-            payment_method: formData.payment_method
+            communication_pref: formData.communication_pref,
           };
         default:
           return {};
@@ -282,12 +396,32 @@ export default function Onboarding() {
 
   const validateStep = (currentStep) => {
     if (userRole === 'client') {
-      if (currentStep === 1 && !formData.location.trim()) {
-        toast.error('Please enter your location.');
+      if (currentStep === 1 && !formData.client_type) {
+        toast.error('Please choose how you are hiring.');
         return false;
       }
-      if (currentStep === 3 && !formData.company_name.trim() && !formData.client_type) {
-        toast.error('Please provide a company name or client type.');
+      if (currentStep === 2 && formData.client_type !== 'Individual' && !formData.company_name.trim()) {
+        toast.error('Please enter your company name.');
+        return false;
+      }
+      if (currentStep === 3 && !formData.country) {
+        toast.error('Please choose your country.');
+        return false;
+      }
+      if (currentStep === 3 && !formData.location.trim()) {
+        toast.error('Please enter your city.');
+        return false;
+      }
+      if (currentStep === 3 && formData.phone.trim() && !/^\+?[\d\s()-]{7,20}$/.test(formData.phone.trim())) {
+        toast.error('Please enter a valid phone number, or leave it blank.');
+        return false;
+      }
+      if (currentStep === 4 && formData.hiring_services.length === 0) {
+        toast.error('Please pick at least one thing you need help with.');
+        return false;
+      }
+      if (currentStep === 4 && formData.min_budget && Number(formData.min_budget) < 0) {
+        toast.error('Budget cannot be negative.');
         return false;
       }
     } else {
@@ -333,6 +467,25 @@ export default function Onboarding() {
 
   const handleBack = () => setStep(prev => Math.max(prev - 1, 1));
 
+  const toggleHiringService = (service) => {
+    setFormData(prev => ({
+      ...prev,
+      hiring_services: prev.hiring_services.includes(service)
+        ? prev.hiring_services.filter(s => s !== service)
+        : [...prev.hiring_services, service],
+    }));
+  };
+
+  const addSkill = (skill) => {
+    setFormData(prev => (prev.skills.includes(skill) ? prev : { ...prev, skills: [...prev.skills, skill] }));
+    setSkillInput('');
+    setShowSkillSuggestions(false);
+  };
+
+  const removeSkill = (skill) => {
+    setFormData(prev => ({ ...prev, skills: prev.skills.filter(s => s !== skill) }));
+  };
+
   const handleSubmit = async () => {
     if (loading || savingStep) return;
     if (!validateStep(step)) return;
@@ -345,16 +498,16 @@ export default function Onboarding() {
       }
 
       // 2. Save final step data
-      const finalData = getStepData(7);
-      await api.users.saveOnboardingStep({ step: 7, ...finalData });
+      const finalData = getStepData(step);
+      await api.users.saveOnboardingStep({ step, ...finalData });
 
       // 3. Trigger server-side validation & completion transition
       await api.users.completeOnboarding();
 
-      toast.success('Onboarding complete!');
+      toast.success(userRole === 'client' ? 'You are all set. Post your first project!' : 'Onboarding complete!');
       setTimeout(() => {
         if (userRole === 'client') {
-          window.location.href = '/client/find-freelancers';
+          window.location.href = '/client/dashboard';
         } else {
           window.location.href = '/freelancer/find-projects';
         }
@@ -380,13 +533,11 @@ export default function Onboarding() {
   ];
 
   const clientTitles = [
-    { title: "Basic Details", sub: "What are your basic details?" },
-    { title: "Client Type", sub: "Who are you representing?" },
-    { title: "Company Details", sub: "Tell us about your organization." },
-    { title: "Hiring Requirements", sub: "What services are you looking for?" },
-    { title: "Project Scope", sub: "Tell us about the work." },
-    { title: "Hiring Preferences", sub: "Who is your ideal candidate?" },
-    { title: "Payment & Billing", sub: "Setup your billing details to start hiring." }
+    { title: "Account Type", sub: "How are you hiring on the platform?" },
+    { title: formData.client_type === 'Individual' ? "Details" : "Company Details", sub: "This appears on your job posts." },
+    { title: "Contact Details", sub: "Where you are and how to reach you." },
+    { title: "Hiring Needs", sub: "What kind of work will you post?" },
+    { title: "Work Preferences", sub: "Last step. Who do you like to work with?" }
   ];
 
   const currentContent = userRole === 'client' ? clientTitles[step - 1] : freelancerTitles[step - 1];
@@ -745,59 +896,148 @@ export default function Onboarding() {
   };
 
   const renderClientSteps = () => {
+    const isIndividual = formData.client_type === 'Individual';
+
     switch (step) {
       case 1:
         return (
-          <div className="space-y-6">
-            <div className="flex justify-center mb-8">
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                id="profile-upload"
-                onChange={handlePhotoUpload}
-              />
-              <label
-                htmlFor="profile-upload"
-                className="h-32 w-32 rounded-full flex flex-col items-center justify-center relative overflow-hidden group cursor-pointer"
-              >
-                {formData.profile_picture_preview ? (
-                  <img src={formData.profile_picture_preview} alt="Profile preview" className="h-full w-full object-cover rounded-full shadow-sm" />
-                ) : (
-                  <div className="h-full w-full rounded-full border-2 border-dashed border-gray-300 flex flex-col items-center justify-center text-gray-500 hover:border-[#34C759] hover:text-[#34C759] transition-colors">
-                    <Camera className="h-6 w-6 mb-1" />
-                    <span className="text-[10px] font-semibold">Upload Logo</span>
-                  </div>
-                )}
-              </label>
-            </div>
+          <div className="space-y-3">
+            {CLIENT_TYPES.map(({ id, label, desc }) => {
+              const selected = formData.client_type === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setFormData({ ...formData, client_type: id })}
+                  className={`w-full text-left px-4 py-3.5 rounded-xl border transition-colors flex items-center justify-between gap-3 ${
+                    selected ? 'border-[#34C759] bg-green-50' : 'border-gray-200 hover:border-gray-300 bg-white'
+                  }`}
+                >
+                  <span>
+                    <span className="block text-sm font-semibold text-gray-900">{label}</span>
+                    <span className="block text-[12.5px] text-gray-500 mt-0.5">{desc}</span>
+                  </span>
+                  <span className={`h-5 w-5 shrink-0 rounded-full border flex items-center justify-center ${selected ? 'border-[#34C759] bg-[#34C759]' : 'border-gray-300'}`}>
+                    {selected && <Check className="h-3 w-3 text-white" />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        );
 
-            <div className="grid grid-cols-2 gap-4">
+      case 2:
+        return (
+          <div className="space-y-5">
+            {!isIndividual && (
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Phone</label>
-                <input
-                  type="tel"
-                  value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                  className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
-                  placeholder="+1 (555) 000-0000"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Time Zone</label>
+                <FieldLabel required>Company name</FieldLabel>
                 <input
                   type="text"
-                  value={formData.timezone}
-                  onChange={(e) => setFormData({ ...formData, timezone: e.target.value })}
-                  className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
-                  placeholder="e.g. PST, EST"
+                  value={formData.company_name}
+                  onChange={(e) => setFormData({ ...formData, company_name: e.target.value })}
+                  placeholder="e.g. Acme Technologies"
+                  className={INPUT_CLS}
                 />
+                <label className="flex items-center gap-2 mt-2.5 text-xs text-gray-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={!formData.is_company_public}
+                    onChange={(e) => setFormData({ ...formData, is_company_public: !e.target.checked })}
+                    className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  Keep the company name hidden on public job posts
+                </label>
+              </div>
+            )}
+
+            <div className={`grid grid-cols-1 ${isIndividual ? '' : 'sm:grid-cols-2'} gap-4`}>
+              <div>
+                <FieldLabel>Industry</FieldLabel>
+                <select
+                  value={formData.industry}
+                  onChange={(e) => setFormData({ ...formData, industry: e.target.value })}
+                  className={`${INPUT_CLS} bg-white`}
+                >
+                  <option value="">Select an industry</option>
+                  {INDUSTRIES.map(i => <option key={i} value={i}>{i}</option>)}
+                </select>
+              </div>
+              {!isIndividual && (
+                <div>
+                  <FieldLabel>Team size</FieldLabel>
+                  <select
+                    value={formData.company_size}
+                    onChange={(e) => setFormData({ ...formData, company_size: e.target.value })}
+                    className={`${INPUT_CLS} bg-white`}
+                  >
+                    <option value="">Select a size</option>
+                    {COMPANY_SIZES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <FieldLabel hint="Optional">Website</FieldLabel>
+              <input
+                type="text"
+                inputMode="url"
+                value={formData.website}
+                onChange={(e) => setFormData({ ...formData, website: e.target.value })}
+                className={INPUT_CLS}
+                placeholder="acme.com"
+              />
+            </div>
+
+            <div>
+              <FieldLabel hint="Optional">{isIndividual ? 'About you' : 'What does your company do?'}</FieldLabel>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={formData.company_description}
+                onChange={(e) => setFormData({ ...formData, company_description: e.target.value })}
+                className={`${INPUT_CLS} resize-none`}
+                placeholder={isIndividual
+                  ? 'A line or two about you and what you are building.'
+                  : 'A short description freelancers will see on your job posts.'}
+              />
+              <p className="mt-1 text-right text-[11px] text-gray-400">{formData.company_description.length}/500</p>
+            </div>
+          </div>
+        );
+
+      case 3:
+        return (
+          <div className="space-y-5">
+            <div className="flex items-center gap-4">
+              <input type="file" accept="image/*" className="hidden" id="profile-upload" onChange={handlePhotoUpload} />
+              <label
+                htmlFor="profile-upload"
+                className="h-20 w-20 shrink-0 rounded-full overflow-hidden cursor-pointer"
+              >
+                {formData.profile_picture_preview ? (
+                  <img src={formData.profile_picture_preview} alt="Profile preview" className="h-full w-full object-cover" />
+                ) : (
+                  <span className="h-full w-full rounded-full border-2 border-dashed border-gray-300 flex items-center justify-center text-gray-400 hover:border-[#34C759] hover:text-[#34C759] transition-colors">
+                    <Camera className="h-6 w-6" />
+                  </span>
+                )}
+              </label>
+              <div>
+                <p className="text-sm font-semibold text-gray-900">{isIndividual ? 'Profile photo' : 'Company logo'}</p>
+                <p className="text-[12.5px] text-gray-500">Optional. PNG or JPG, up to 5 MB.</p>
               </div>
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Where are you located?</label>
-              <div className="relative rounded-md shadow-sm">
+              <FieldLabel required>Country</FieldLabel>
+              <CountrySelect value={formData.country} onChange={handleCountryChange} />
+            </div>
+
+            <div>
+              <FieldLabel required>City</FieldLabel>
+              <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                   <MapPin className="h-5 w-5 text-gray-400" />
                 </div>
@@ -807,221 +1047,245 @@ export default function Onboarding() {
                   onChange={handleLocationChange}
                   onFocus={() => setShowLocationSuggestions(true)}
                   onBlur={() => setTimeout(() => setShowLocationSuggestions(false), 200)}
-                  className="block w-full pl-10 sm:text-sm border-gray-200 rounded-md py-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400 transition-colors"
-                  placeholder="e.g. San Francisco, CA"
+                  className={`${INPUT_CLS} pl-10`}
+                  placeholder={formData.country ? `Search cities in ${formData.country}` : 'Start typing your city'}
                   autoComplete="off"
                 />
                 {showLocationSuggestions && locationSuggestions.length > 0 && (
-                  <ul className="absolute z-10 mt-1 w-full bg-white shadow-lg max-h-60 rounded-md py-1 text-base ring-1 ring-black ring-opacity-5 overflow-auto focus:outline-none sm:text-sm border border-gray-200">
+                  <ul className="absolute z-20 mt-1 w-full bg-white shadow-lg max-h-64 rounded-md py-1 overflow-auto border border-gray-200">
                     {locationSuggestions.map((place) => (
                       <li
                         key={place.place_id}
-                        className="cursor-pointer select-none relative py-2 pl-3 pr-9 hover:bg-[#34C759] hover:text-white text-gray-900"
-                        onClick={() => selectLocation(place.display_name)}
+                        className="flex items-start gap-2.5 cursor-pointer select-none py-2 px-3 hover:bg-green-50"
+                        onMouseDown={() => selectLocation(place.display_name, place.country)}
                       >
-                        <span className="block truncate">{place.display_name}</span>
+                        <MapPin className="h-4 w-4 mt-0.5 shrink-0 text-gray-400" />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium text-gray-900 truncate">{place.name}</span>
+                          <span className="block text-[12px] text-gray-500 truncate">{place.display_name}</span>
+                        </span>
                       </li>
                     ))}
                   </ul>
                 )}
               </div>
             </div>
-          </div>
-        );
-      case 2:
-        return (
-          <div className="space-y-6">
-            <div className="space-y-3">
-              {['Individual', 'Startup', 'Small Business', 'Company/Organization', 'Agency'].map(type => (
-                <button
-                  key={type}
-                  onClick={() => setFormData({ ...formData, client_type: type })}
-                  className={`w-full text-left px-4 py-4 rounded-lg border transition-colors ${formData.client_type === type ? 'border-[#34C759] bg-green-50' : 'border-gray-200 hover:border-[#34C759] bg-white'
-                    }`}
-                >
-                  <span className="text-sm font-semibold text-gray-900">{type}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        );
-      case 3:
-        return (
-          <div className="space-y-6">
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                {formData.client_type === 'Individual' ? 'Company Name (Optional)' : 'Company Name'}
-              </label>
-              <input
-                type="text"
-                value={formData.company_name}
-                onChange={(e) => setFormData({ ...formData, company_name: e.target.value })}
-                placeholder={formData.client_type === 'Individual' ? 'Leave blank for individual profile' : 'e.g. Acme Technologies'}
-                className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
-              />
-              {formData.client_type !== 'Individual' && (
-                <label className="flex items-center gap-2 mt-2.5 text-xs text-gray-600 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={!formData.is_company_public}
-                    onChange={(e) => setFormData({ ...formData, is_company_public: !e.target.checked })}
-                    className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
-                  />
-                  Keep company name confidential on public job listings
-                </label>
-              )}
-            </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Industry</label>
-                <input
-                  type="text"
-                  value={formData.industry}
-                  onChange={(e) => setFormData({ ...formData, industry: e.target.value })}
-                  className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Company Size</label>
+                <FieldLabel>Time zone</FieldLabel>
                 <select
-                  value={formData.company_size}
-                  onChange={(e) => setFormData({ ...formData, company_size: e.target.value })}
-                  className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 bg-white"
+                  value={formData.timezone}
+                  onChange={(e) => setFormData({ ...formData, timezone: e.target.value })}
+                  className={`${INPUT_CLS} bg-white`}
                 >
-                  <option value="">Select...</option>
-                  <option value="1-10">1-10 employees</option>
-                  <option value="11-50">11-50 employees</option>
-                  <option value="51-200">51-200 employees</option>
-                  <option value="201+">201+ employees</option>
+                  <option value="">Select a time zone</option>
+                  {TIME_ZONES.map(tz => <option key={tz} value={tz}>{tz.replace(/_/g, ' ')}</option>)}
                 </select>
               </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Website</label>
-              <input
-                type="url"
-                value={formData.website}
-                onChange={(e) => setFormData({ ...formData, website: e.target.value })}
-                className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
-                placeholder="https://"
-              />
+              <div>
+                <FieldLabel hint="Optional">Phone</FieldLabel>
+                <input
+                  type="tel"
+                  value={formData.phone}
+                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  className={INPUT_CLS}
+                  placeholder="+91 98765 43210"
+                />
+              </div>
             </div>
           </div>
         );
+
       case 4:
         return (
           <div className="space-y-6">
             <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Services looking for</label>
-              <div className="grid grid-cols-2 gap-3">
-                {['Web Development', 'Mobile Development', 'UI/UX Design', 'AI/ML', 'Content Writing', 'Marketing'].map(service => (
-                  <label key={service} className="flex items-center space-x-2 text-sm text-gray-700">
-                    <input type="checkbox" className="rounded text-[#34C759] focus:ring-[#34C759]" />
-                    <span>{service}</span>
-                  </label>
-                ))}
+              <FieldLabel required>What do you need help with?</FieldLabel>
+              <p className="text-[12.5px] text-gray-500 -mt-1 mb-3">Pick all that apply.</p>
+              <div className="flex flex-wrap gap-2">
+                {HIRING_SERVICES.map(service => {
+                  const selected = formData.hiring_services.includes(service);
+                  return (
+                    <button
+                      key={service}
+                      type="button"
+                      onClick={() => toggleHiringService(service)}
+                      className={`px-3.5 py-2 rounded-full border text-[13px] font-medium transition-colors ${
+                        selected ? 'border-[#34C759] bg-green-50 text-gray-900' : 'border-gray-200 text-gray-600 hover:border-gray-300'
+                      }`}
+                    >
+                      {selected && <Check className="inline h-3.5 w-3.5 mr-1 -mt-0.5 text-[#34C759]" />}
+                      {service}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="mt-4">
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Skills required</label>
-              <input
-                type="text"
-                placeholder="e.g. React, Node.js, Figma"
-                className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
-              />
+            <div>
+              <FieldLabel hint="Optional">Skills you usually hire for</FieldLabel>
+              <div className="relative">
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-gray-200 focus-within:border-[#34C759]">
+                  {formData.skills.map(skill => (
+                    <span key={skill} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F5F7F8] border border-gray-200 text-[12.5px] text-gray-800">
+                      {skill}
+                      <button type="button" onClick={() => removeSkill(skill)} className="text-gray-400 hover:text-gray-700" aria-label={`Remove ${skill}`}>
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                  <input
+                    type="text"
+                    value={skillInput}
+                    onChange={(e) => { setSkillInput(e.target.value); setShowSkillSuggestions(true); }}
+                    onFocus={() => setShowSkillSuggestions(true)}
+                    onBlur={() => setTimeout(() => setShowSkillSuggestions(false), 200)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && skillInput.trim()) {
+                        e.preventDefault();
+                        addSkill(skillInput.trim());
+                      }
+                    }}
+                    placeholder={formData.skills.length ? 'Add another' : 'e.g. React, Figma, SEO'}
+                    className="flex-1 min-w-[120px] py-1 text-sm outline-none text-gray-900 placeholder-gray-400"
+                  />
+                </div>
+                {showSkillSuggestions && skillInput.trim() && (
+                  <ul className="absolute z-20 mt-1 w-full bg-white shadow-lg max-h-48 rounded-md py-1 overflow-auto text-sm border border-gray-200">
+                    {SKILLS_LIST
+                      .filter(s => s.toLowerCase().includes(skillInput.toLowerCase()) && !formData.skills.includes(s))
+                      .slice(0, 6)
+                      .map(s => (
+                        <li key={s} onMouseDown={() => addSkill(s)} className="cursor-pointer py-2 px-3 hover:bg-[#34C759] hover:text-white text-gray-900">
+                          {s}
+                        </li>
+                      ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <FieldLabel>How do you usually pay?</FieldLabel>
+                <div className="grid grid-cols-2 gap-2">
+                  {['Fixed price', 'Hourly'].map(type => (
+                    <button
+                      key={type}
+                      type="button"
+                      onClick={() => setFormData({ ...formData, preferred_project_type: type })}
+                      className={`py-2.5 rounded-md border text-[13px] font-medium transition-colors ${
+                        formData.preferred_project_type === type ? 'border-[#34C759] bg-green-50 text-gray-900' : 'border-gray-200 text-gray-600 hover:border-gray-300'
+                      }`}
+                    >
+                      {type}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <FieldLabel hint="Optional">
+                  {formData.preferred_project_type === 'Hourly' ? 'Typical hourly budget' : 'Typical project budget'}
+                </FieldLabel>
+                <div className="flex">
+                  <select
+                    value={formData.currency}
+                    onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
+                    className="rounded-l-md border border-r-0 border-gray-200 bg-[#F5F7F8] px-2 text-sm text-gray-700"
+                    aria-label="Currency"
+                  >
+                    {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    value={formData.min_budget}
+                    onChange={(e) => setFormData({ ...formData, min_budget: e.target.value })}
+                    className={`${INPUT_CLS} rounded-l-none`}
+                    placeholder={formData.preferred_project_type === 'Hourly' ? '25' : '1000'}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <FieldLabel>Typical project length</FieldLabel>
+                <select
+                  value={formData.project_duration}
+                  onChange={(e) => setFormData({ ...formData, project_duration: e.target.value })}
+                  className={`${INPUT_CLS} bg-white`}
+                >
+                  <option value="">Select a length</option>
+                  {PROJECT_DURATIONS.map(d => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </div>
+              <div>
+                <FieldLabel>Freelancers per project</FieldLabel>
+                <select
+                  value={formData.freelancers_needed}
+                  onChange={(e) => setFormData({ ...formData, freelancers_needed: e.target.value })}
+                  className={`${INPUT_CLS} bg-white`}
+                >
+                  <option value="">Select</option>
+                  <option value="1">Just one</option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="5">4 or more</option>
+                </select>
+              </div>
             </div>
           </div>
         );
+
       case 5:
         return (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Project Type</label>
-                <select className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 bg-white">
-                  <option>Fixed Price</option>
-                  <option>Hourly</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Approx Budget ($)</label>
-                <input
-                  type="number"
-                  className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
-                />
+            <div>
+              <FieldLabel>Experience level you look for</FieldLabel>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {EXPERIENCE_LEVELS.map(({ id, desc }) => {
+                  const selected = formData.preferred_experience_level === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setFormData({ ...formData, preferred_experience_level: id })}
+                      className={`text-left px-3.5 py-3 rounded-xl border transition-colors ${
+                        selected ? 'border-[#34C759] bg-green-50' : 'border-gray-200 hover:border-gray-300'
+                      }`}
+                    >
+                      <span className="block text-sm font-semibold text-gray-900">{id}</span>
+                      <span className="block text-[12px] text-gray-500 mt-0.5">{desc}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Expected Duration</label>
-                <select className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 bg-white">
-                  <option>Less than 1 month</option>
-                  <option>1-3 months</option>
-                  <option>3-6 months</option>
-                  <option>6+ months</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Freelancers Needed</label>
-                <input
-                  type="number"
-                  defaultValue="1"
-                  className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
-                />
-              </div>
-            </div>
-          </div>
-        );
-      case 6:
-        return (
-          <div className="space-y-6">
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Preferred Experience Level</label>
-              <select className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 bg-white">
-                <option>Entry Level</option>
-                <option>Intermediate</option>
-                <option>Expert</option>
-              </select>
-            </div>
+            <ChoiceRow
+              label="Where can freelancers be based?"
+              options={LOCATION_PREFS}
+              value={formData.freelancer_location_pref}
+              onChange={(v) => setFormData({ ...formData, freelancer_location_pref: v })}
+            />
 
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">Communication Preference</label>
-              <select className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 bg-white">
-                <option>Email</option>
-                <option>Slack / Chat</option>
-                <option>Video Calls</option>
-                <option>Any</option>
-              </select>
-            </div>
+            <ChoiceRow
+              label="How do you prefer to communicate?"
+              options={COMMUNICATION_PREFS}
+              value={formData.communication_pref}
+              onChange={(v) => setFormData({ ...formData, communication_pref: v })}
+            />
+
+            <p className="text-[12.5px] text-gray-500">
+              You can change any of this later in Settings. Payment details are added when you fund your first milestone.
+            </p>
           </div>
         );
-      case 7:
-        return (
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Country</label>
-                <input
-                  type="text"
-                  className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Currency</label>
-                <select className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 bg-white">
-                  <option>USD</option>
-                  <option>EUR</option>
-                  <option>GBP</option>
-                  <option>INR</option>
-                </select>
-              </div>
-            </div>
-          </div>
-        );
+
+      default:
+        return null;
     }
   };
 
@@ -1039,102 +1303,92 @@ export default function Onboarding() {
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-white flex">
-      {/* Left Image Section */}
-      <div className="hidden lg:flex lg:w-[45%] p-4 pl-6 py-6">
-        <div className="relative w-full h-full rounded-2xl overflow-hidden bg-emerald-900">
-          <Image
-            src="/login/signup_Screen.jfif"
-            alt="Onboarding Background"
-            fill
-            className="object-cover"
-            priority
-          />
+    <AuthShell imageSrc="/login/signup_img.jpg" align="top">
+      <div className="w-full max-w-lg min-h-[calc(100vh-1px)] md:min-h-screen flex flex-col">
+        {/* Header */}
+        <div className="pt-6 md:pt-12 pb-5 bg-white">
+          <p className="text-[12.5px] font-medium text-gray-500 mb-1">
+            Step {step} of {totalSteps}
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-medium text-gray-900 mb-2 flex items-center min-h-10 overflow-hidden">
+            <span className="mr-2">Your</span>
+            <AnimatePresence mode="wait">
+              <motion.span
+                key={currentContent.title}
+                initial={{ y: 30, opacity: 0 }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={{ y: -30, opacity: 0 }}
+                transition={{ duration: 0.3 }}
+                className="inline-block"
+              >
+                {currentContent.title}
+              </motion.span>
+            </AnimatePresence>
+          </h1>
+          <p className="text-sm text-gray-500 mb-5">{currentContent.sub}</p>
+
+          <div className="flex items-center gap-4">
+            <div className="w-full h-1.5 bg-[#E5E7EB] rounded-full overflow-hidden flex-1 relative">
+              <motion.div
+                className="absolute top-0 left-0 h-full bg-[#34C759] rounded-full"
+                initial={{ width: 0 }}
+                animate={{ width: `${percentage}%` }}
+                transition={{ type: 'spring', stiffness: 100, damping: 12 }}
+              />
+            </div>
+            <div className="text-sm font-bold text-gray-900 w-10 text-left shrink-0">{percentage}%</div>
+          </div>
+        </div>
+
+        {/* Step content */}
+        <div className="flex-1 py-4">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={`${userRole}-${step}`}
+              initial={{ opacity: 0, x: 12 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -12 }}
+              transition={{ duration: 0.2 }}
+            >
+              {userRole === 'client' ? renderClientSteps() : renderFreelancerSteps()}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+
+        {/* Navigation */}
+        <div className="sticky bottom-0 bg-white border-t border-gray-100 py-4 md:py-6 flex items-center justify-between">
+          {step > 1 ? (
+            <button
+              type="button"
+              onClick={handleBack}
+              disabled={savingStep || loading}
+              className="text-sm font-semibold text-gray-500 hover:text-gray-900 transition-colors disabled:opacity-50"
+            >
+              Back
+            </button>
+          ) : <div />}
+
+          {step < totalSteps ? (
+            <button
+              type="button"
+              onClick={handleNext}
+              disabled={savingStep || loading}
+              className="flex items-center gap-2 px-6 py-2.5 bg-[#34C759] hover:bg-[#2EB350] text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50"
+            >
+              {savingStep ? 'Saving...' : 'Next'} <ArrowRight className="h-4 w-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={loading || savingStep}
+              className="flex items-center gap-2 px-6 py-2.5 bg-[#34C759] hover:bg-[#2EB350] text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50"
+            >
+              {loading ? 'Finishing...' : userRole === 'client' ? 'Finish and go to dashboard' : 'Complete Profile'} <Check className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
-
-      {/* Right Form Section */}
-      <div className="w-full lg:w-[55%] relative h-full overflow-hidden bg-white">
-        
-        {/* Fixed Header Area */}
-        <div className="absolute top-0 left-0 w-full px-8 sm:px-16 xl:px-32 pt-12 pb-4 bg-white z-10">
-          <div className="w-full max-w-lg mx-auto">
-            <div className="mb-6">
-              <h1 className="text-3xl font-medium text-gray-900 mb-2 flex items-center h-10 overflow-hidden">
-                <span className="mr-2">Your</span>
-                <AnimatePresence mode="wait">
-                  <motion.span
-                    key={currentContent.title}
-                    initial={{ y: 30, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: -30, opacity: 0 }}
-                    transition={{ duration: 0.3 }}
-                    className="inline-block"
-                  >
-                    {currentContent.title}
-                  </motion.span>
-                </AnimatePresence>
-              </h1>
-              <p className="text-sm text-gray-500">{currentContent.sub}</p>
-            </div>
-
-            {/* Bouncy Progress Bar with Percentage */}
-            <div className="flex items-center gap-4">
-              <div className="w-full h-1.5 bg-[#E5E7EB] rounded-full overflow-hidden flex-1 relative">
-                <motion.div
-                  className="absolute top-0 left-0 h-full bg-[#34C759] rounded-full"
-                  initial={{ width: 0 }}
-                  animate={{ width: `${percentage}%` }}
-                  transition={{ type: "spring", stiffness: 100, damping: 12 }}
-                />
-              </div>
-              <div className="text-sm font-bold text-[#000000] w-10 text-left shrink-0">
-                {percentage}%
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Content Container */}
-        <div className="w-full h-full pt-[200px] pb-[100px] px-8 sm:px-16 xl:px-32">
-          <div className="w-full max-w-lg mx-auto">
-            {userRole === 'client' ? renderClientSteps() : renderFreelancerSteps()}
-          </div>
-        </div>
-
-        {/* Fixed Navigation Buttons */}
-        <div className="absolute bottom-0 left-0 w-full px-8 sm:px-16 xl:px-32 pb-12 pt-4 bg-white z-10">
-          <div className="w-full max-w-lg mx-auto flex items-center justify-between">
-            {step > 1 ? (
-              <button
-                onClick={handleBack}
-                disabled={savingStep || loading}
-                className="text-sm font-semibold text-gray-500 hover:text-gray-900 transition-colors disabled:opacity-50"
-              >
-                Back
-              </button>
-            ) : <div />}
-
-            {step < totalSteps ? (
-              <button
-                onClick={handleNext}
-                disabled={savingStep || loading}
-                className="flex items-center gap-2 px-6 py-2.5 bg-[#34C759] hover:bg-[#2EB350] text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50"
-              >
-                {savingStep ? 'Saving...' : 'Next'} <ArrowRight className="h-4 w-4" />
-              </button>
-            ) : (
-              <button
-                onClick={handleSubmit}
-                disabled={loading || savingStep}
-                className="flex items-center gap-2 px-6 py-2.5 bg-[#34C759] hover:bg-[#2EB350] text-white rounded-md text-sm font-semibold transition-colors disabled:opacity-50"
-              >
-                {loading ? 'Finalizing...' : 'Complete Profile'} <Check className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
+    </AuthShell>
   );
 }

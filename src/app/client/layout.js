@@ -8,7 +8,7 @@ export default function ClientLayout({ children }) {
   return (
     <AuthGuard allowedRole="client" requireOnboarding={true}>
       <div className="min-h-screen bg-white lg:pl-[112px]">
-        <div className="mx-auto max-w-[1400px] px-6 py-6">
+        <div className="mx-auto max-w-[1400px] px-6 pt-2 pb-6">
           <ClientShellNav />
           <main className="min-w-0 w-full">
             <motion.div

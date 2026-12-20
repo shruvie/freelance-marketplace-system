@@ -27,9 +27,23 @@ import {
   respondToProposalInDb,
   createMilestoneInDb,
   approveMilestoneInDb,
+  deleteMilestoneInDb,
   completeContractInDb,
+  createProposalInDb,
+  toggleProposalShortlistInDb,
   getDbPool 
 } from '@/lib/db';
+import {
+  loginWithPasswordInDb,
+  registerUserInDb,
+  loginWithGoogleInDb,
+  refreshAccessTokenInDb,
+  getUserFromAuthHeader,
+  startOnboardingInDb,
+  updateOnboardingStepInDb,
+  completeOnboardingInDb,
+} from '@/lib/auth-server';
+import { handleWorkflowProxy } from '@/lib/workflow-proxy';
 
 const BACKEND_URL = (process.env.BACKEND_API_URL || 'https://freelance-marketplace-backend-1.onrender.com/api').replace(/\/$/, '');
 
@@ -38,6 +52,190 @@ async function handle(req, { params }) {
   const path = resolvedParams.path;
   const targetPath = Array.isArray(path) ? path.join('/') : (path || '');
   const url = new URL(req.url);
+
+  // 0a. Direct Auth: POST /api/proxy/auth/login
+  if (req.method === 'POST' && targetPath === 'auth/login') {
+    try {
+      const contentType = req.headers.get('content-type') || '';
+      let email = '';
+      let password = '';
+      if (contentType.includes('application/json')) {
+        const body = await req.json().catch(() => ({}));
+        email = body.username || body.email || '';
+        password = body.password || '';
+      } else {
+        const text = await req.text();
+        const form = new URLSearchParams(text);
+        email = form.get('username') || form.get('email') || '';
+        password = form.get('password') || '';
+      }
+      const tokens = await loginWithPasswordInDb({ email, password });
+      return new Response(JSON.stringify(tokens), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Login failed' }), {
+        status: err.status || 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 0b. Direct Auth: POST /api/proxy/auth/register
+  if (req.method === 'POST' && targetPath === 'auth/register') {
+    try {
+      const body = await req.json().catch(() => ({}));
+      const created = await registerUserInDb({
+        email: body.email,
+        password: body.password,
+        fullName: body.full_name || body.name,
+        role: body.role || 'freelancer',
+      });
+      return new Response(JSON.stringify(created), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Registration failed' }), {
+        status: err.status || 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 0c. Direct Auth: POST /api/proxy/auth/google
+  if (req.method === 'POST' && targetPath === 'auth/google') {
+    try {
+      const body = await req.json().catch(() => ({}));
+      const tokens = await loginWithGoogleInDb({
+        token: body.token,
+        role: body.role || 'freelancer',
+      });
+      return new Response(JSON.stringify(tokens), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Google login failed' }), {
+        status: err.status || 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 0d. Direct Auth: POST /api/proxy/auth/refresh
+  if (req.method === 'POST' && targetPath === 'auth/refresh') {
+    try {
+      const body = await req.json().catch(() => ({}));
+      const tokens = await refreshAccessTokenInDb(body.refresh_token);
+      return new Response(JSON.stringify(tokens), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Invalid or expired refresh token' }), {
+        status: err.status || 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 0e. Direct User Profile & Onboarding Endpoints
+  if (req.method === 'GET' && targetPath === 'users/me') {
+    try {
+      const user = await getUserFromAuthHeader(req.headers.get('authorization'));
+      if (!user) {
+        return new Response(JSON.stringify({ detail: 'Could not validate credentials' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify(user), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Authentication error' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  if (req.method === 'GET' && targetPath === 'users/onboarding/status') {
+    const user = await getUserFromAuthHeader(req.headers.get('authorization'));
+    if (!user) {
+      return new Response(JSON.stringify({ detail: 'Could not validate credentials' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify(user), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (req.method === 'POST' && targetPath === 'users/onboarding/start') {
+    const user = await getUserFromAuthHeader(req.headers.get('authorization'));
+    if (!user) {
+      return new Response(JSON.stringify({ detail: 'Could not validate credentials' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    const updated = await startOnboardingInDb(user);
+    return new Response(JSON.stringify(updated), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  if (req.method === 'PUT' && targetPath === 'users/onboarding/step') {
+    try {
+      const user = await getUserFromAuthHeader(req.headers.get('authorization'));
+      if (!user) {
+        return new Response(JSON.stringify({ detail: 'Could not validate credentials' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const body = await req.json().catch(() => ({}));
+      const updated = await updateOnboardingStepInDb(user, body);
+      return new Response(JSON.stringify(updated), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to save step' }), {
+        status: err.status || 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  if (req.method === 'POST' && targetPath === 'users/onboarding/complete') {
+    try {
+      const user = await getUserFromAuthHeader(req.headers.get('authorization'));
+      if (!user) {
+        return new Response(JSON.stringify({ detail: 'Could not validate credentials' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const updated = await completeOnboardingInDb(user);
+      return new Response(JSON.stringify(updated), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to complete onboarding' }), {
+        status: err.status || 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
 
   // 1. Intercept GET /api/proxy/projects to return real, rich database projects
   if (req.method === 'GET' && (targetPath === 'projects' || targetPath === 'projects/')) {
@@ -183,6 +381,30 @@ async function handle(req, { params }) {
     }
   }
 
+  // 1f-ii. Intercept PATCH /api/proxy/proposals/:id/shortlist
+  if (req.method === 'PATCH' && /^proposals\/\d+\/shortlist$/.test(targetPath)) {
+    try {
+      const proposalId = parseInt(targetPath.split('/')[1]);
+      const body = await req.json();
+      let clientId = body.client_id;
+      if (!clientId && req.headers.get('authorization')) {
+        const authed = await getUserFromAuthHeader(req.headers.get('authorization')).catch(() => null);
+        if (authed?.id) clientId = authed.id;
+      }
+      const result = await toggleProposalShortlistInDb(proposalId, clientId, body.is_shortlisted);
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error updating proposal shortlist:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to update shortlist' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
   // 1f. Intercept PATCH /api/proxy/proposals/:id (client accept / reject)
   if (req.method === 'PATCH' && /^proposals\/\d+$/.test(targetPath)) {
     try {
@@ -240,6 +462,26 @@ async function handle(req, { params }) {
     } catch (err) {
       console.error('Error approving milestone:', err);
       return new Response(JSON.stringify({ detail: err.message || 'Failed to approve milestone' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 1h2. Intercept DELETE /api/proxy/milestones/:id
+  if (req.method === 'DELETE' && /^milestones\/\d+$/.test(targetPath)) {
+    try {
+      const milestoneId = parseInt(targetPath.split('/')[1]);
+      const body = await req.json().catch(() => ({}));
+      const clientId = url.searchParams.get('client_id') || body.client_id;
+      const result = await deleteMilestoneInDb(milestoneId, clientId);
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      console.error('Error deleting milestone:', err);
+      return new Response(JSON.stringify({ detail: err.message || 'Failed to delete milestone' }), {
         status: 400,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -306,7 +548,11 @@ async function handle(req, { params }) {
   // 3. Intercept GET /api/proxy/proposals
   if (req.method === 'GET' && targetPath === 'proposals') {
     try {
-      const freelancerId = url.searchParams.get('freelancer_id');
+      let freelancerId = url.searchParams.get('freelancer_id');
+      if (!freelancerId && req.headers.get('authorization')) {
+        const authed = await getUserFromAuthHeader(req.headers.get('authorization')).catch(() => null);
+        if (authed?.id) freelancerId = authed.id;
+      }
       const proposals = await fetchProposalsFromDb(freelancerId);
       return new Response(JSON.stringify(proposals), {
         status: 200,
@@ -581,32 +827,49 @@ async function handle(req, { params }) {
   // 6. Intercept POST proposal submission /api/proxy/projects/:id/proposals or /api/proxy/proposals
   if (req.method === 'POST' && targetPath.includes('proposals')) {
     try {
-      const body = await req.json();
-      const pool = getDbPool();
-      
-      const segments = targetPath.split('/');
-      let projectId = body.project_id || (segments[0] === 'projects' && !isNaN(parseInt(segments[1])) ? parseInt(segments[1]) : null);
-      
-      const freelancerId = body.freelancer_id || 1;
-      const coverLetter = body.cover_letter || body.coverLetter || 'I am excited to submit my proposal for this project.';
-      const proposedPrice = parseFloat(body.proposed_price || body.price || 400);
-      const estimatedDelivery = body.estimated_delivery || body.delivery || '2 weeks';
+      const body = await req.json().catch(() => ({}));
+      const segments = targetPath.split('/').filter(Boolean);
+      const projectId =
+        body.project_id ||
+        (segments[0] === 'projects' && !isNaN(parseInt(segments[1], 10))
+          ? parseInt(segments[1], 10)
+          : null);
 
-      if (projectId) {
-        const res = await pool.query(`
-          INSERT INTO proposals (freelancer_id, project_id, cover_letter, proposed_price, estimated_delivery, status, created_at)
-          VALUES ($1, $2, $3, $4, $5, 'pending', NOW())
-          RETURNING id, freelancer_id, project_id, status, created_at
-        `, [freelancerId, projectId, coverLetter, proposedPrice, estimatedDelivery]);
-
-        return new Response(JSON.stringify({ message: 'Proposal submitted successfully', proposal: res.rows[0] }), {
-          status: 201,
-          headers: { 'Content-Type': 'application/json' },
-        });
+      let freelancerId = body.freelancer_id;
+      const authHeader = req.headers.get('authorization');
+      if ((!freelancerId || Number(freelancerId) <= 0) && authHeader) {
+        const authedUser = await getUserFromAuthHeader(authHeader).catch(() => null);
+        if (authedUser?.id) freelancerId = authedUser.id;
       }
+
+      const result = await createProposalInDb({
+        projectId,
+        freelancerId,
+        coverLetter: body.cover_letter || body.coverLetter,
+        proposedPrice: body.proposed_price ?? body.price,
+        estimatedDelivery: body.estimated_delivery || body.delivery,
+      });
+
+      return new Response(JSON.stringify(result), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
     } catch (err) {
       console.error('Error creating proposal in DB:', err);
+      return new Response(
+        JSON.stringify({ detail: err.message || 'Failed to submit proposal' }),
+        {
+          status: err.status || 400,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      );
     }
+  }
+
+  // 6b. Intercept post-proposal workflow endpoints (discussions, offers, contracts, milestones, external payments, public freelancer profile)
+  const workflowResponse = await handleWorkflowProxy(req, targetPath, url);
+  if (workflowResponse) {
+    return workflowResponse;
   }
 
   // 7. Default proxy pass-through to Render backend

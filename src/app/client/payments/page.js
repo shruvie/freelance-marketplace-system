@@ -2,8 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
-import { CreditCard, ShieldCheck, Clock, ArrowUpRight } from 'lucide-react';
-import Link from 'next/link';
+import { CreditCard, ShieldCheck, Clock } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 export default function ClientPaymentsPage() {
@@ -17,7 +16,9 @@ export default function ClientPaymentsPage() {
         const ws = await api.clients.getWorkspace(me.id);
         setWorkspace(ws);
       } catch (err) {
-        toast.error(err.message || 'Failed to load payment history');
+        if (err?.message !== 'Not authenticated') {
+          toast.error(err.message || 'Failed to load payment history', { id: 'load-payments-err' });
+        }
       } finally {
         setLoading(false);
       }
@@ -29,21 +30,6 @@ export default function ClientPaymentsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="bg-white border border-gray-200/80 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-[20px] font-medium text-gray-900">Payments & Billing</h1>
-          <p className="text-[13.5px] text-gray-500 mt-0.5">
-            Transparent ledger of escrow releases and completed milestone payouts.
-          </p>
-        </div>
-        <Link
-          href="/client/milestones"
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F5F7F8] border border-gray-200/80 text-[13px] font-medium text-gray-800 hover:bg-gray-100 shrink-0"
-        >
-          Go to Milestones <ArrowUpRight className="w-3.5 h-3.5" />
-        </Link>
-      </div>
-
       {/* Real Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white border border-gray-200/80 rounded-2xl p-5">

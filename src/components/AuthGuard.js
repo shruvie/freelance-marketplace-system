@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
+import toast from 'react-hot-toast';
 
 export default function AuthGuard({ children, allowedRole, requireOnboarding = true }) {
   const [authorized, setAuthorized] = useState(false);
@@ -11,6 +12,16 @@ export default function AuthGuard({ children, allowedRole, requireOnboarding = t
 
   useEffect(() => {
     let mounted = true;
+
+    const onAuthExpired = () => {
+      if (!mounted) return;
+      localStorage.removeItem('token');
+      localStorage.removeItem('refresh_token');
+      api.auth.clearCache?.();
+      toast.error('Your session expired. Please sign in again.', { id: 'auth-expired' });
+      window.location.href = '/login';
+    };
+    window.addEventListener('auth-expired', onAuthExpired);
 
     async function checkAuth() {
       const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
@@ -29,7 +40,7 @@ export default function AuthGuard({ children, allowedRole, requireOnboarding = t
         if (requireOnboarding) {
           const isExplicitlyCompleted = user.onboarding_status === 'COMPLETED';
           const hasExistingProfile = user.role?.toLowerCase() === 'client'
-            ? !!(user.profile?.company_name || user.profile?.client_type)
+            ? !!((user.profile?.company_name || user.profile?.client_type) && user.profile?.location)
             : !!(user.profile?.title || (user.profile?.skills && user.profile.skills.length > 0));
 
           if (!isExplicitlyCompleted && !hasExistingProfile) {
@@ -41,7 +52,7 @@ export default function AuthGuard({ children, allowedRole, requireOnboarding = t
         // Check role authorization if specified
         if (allowedRole && user.role && user.role.toLowerCase() !== allowedRole.toLowerCase()) {
           const dest = user.role.toLowerCase() === 'client' 
-            ? '/client/find-freelancers' 
+            ? '/client/dashboard'
             : '/freelancer/find-projects';
           window.location.href = dest;
           return;
@@ -52,6 +63,8 @@ export default function AuthGuard({ children, allowedRole, requireOnboarding = t
       } catch (err) {
         if (!mounted) return;
         localStorage.removeItem('token');
+        localStorage.removeItem('refresh_token');
+        api.auth.clearCache?.();
         window.location.href = '/login';
       }
     }
@@ -60,6 +73,7 @@ export default function AuthGuard({ children, allowedRole, requireOnboarding = t
 
     return () => {
       mounted = false;
+      window.removeEventListener('auth-expired', onAuthExpired);
     };
   }, [allowedRole, requireOnboarding]);
 

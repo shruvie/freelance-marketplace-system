@@ -27,7 +27,9 @@ export default function ClientProfilePage() {
         const ws = await api.clients.getWorkspace(me.id);
         setWorkspace(ws);
       } catch (err) {
-        toast.error(err.message || 'Failed to load client profile');
+        if (err?.message !== 'Not authenticated') {
+          toast.error(err.message || 'Failed to load client profile', { id: 'load-profile-err' });
+        }
       } finally {
         setLoading(false);
       }

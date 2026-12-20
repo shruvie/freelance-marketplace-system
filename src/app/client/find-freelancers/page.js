@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useMemo, Suspense } from 'react';
+import FilterCombobox from '@/components/FilterCombobox';
+import { SKILL_KEYWORDS, DESIGNATION_KEYWORDS } from '@/lib/talentKeywords';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, MapPin, Star, Bookmark, ShieldCheck, ChevronDown, Check, X, Send, Loader2, ExternalLink, Briefcase, Mail, MessageSquare, SlidersHorizontal } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -27,6 +29,7 @@ function FindFreelancersContent() {
   const [maxRate, setMaxRate] = useState('');
   const [ratingFilter, setRatingFilter] = useState(null);
   const [selectedSkill, setSelectedSkill] = useState('');
+  const [locationFilter, setLocationFilter] = useState('');
 
   const searchParams = useSearchParams();
   const searchQ = searchParams?.get('q') || '';
@@ -97,10 +100,18 @@ function FindFreelancersContent() {
       );
     }
 
-    if (selectedSkill) {
-      filtered = filtered.filter(f => 
-        f.skills && f.skills.some(s => s.toLowerCase().includes(selectedSkill.toLowerCase()))
+    const term = selectedSkill.trim().toLowerCase();
+    if (term) {
+      filtered = filtered.filter(f =>
+        (f.title && f.title.toLowerCase().includes(term)) ||
+        (f.skills && f.skills.some(s => s.toLowerCase().includes(term))) ||
+        (f.bio && f.bio.toLowerCase().includes(term))
       );
+    }
+
+    const loc = locationFilter.trim().toLowerCase();
+    if (loc) {
+      filtered = filtered.filter(f => f.location && f.location.toLowerCase().includes(loc));
     }
     
     if (ratingFilter) {
@@ -116,10 +127,11 @@ function FindFreelancersContent() {
     }
     
     setFreelancers(filtered);
-  }, [selectedSkill, ratingFilter, minRate, maxRate, searchQ, rawFreelancers]);
+  }, [selectedSkill, locationFilter, ratingFilter, minRate, maxRate, searchQ, rawFreelancers]);
 
   const resetFilters = () => {
     setSelectedSkill('');
+    setLocationFilter('');
     setRatingFilter(null);
     setMinRate('');
     setMaxRate('');
@@ -181,15 +193,57 @@ function FindFreelancersContent() {
     }, 600);
   };
 
-  const availableSkills = ['AI/ML', 'Next.js', 'Python', 'FastAPI', 'LangChain', 'PyTorch', 'React', 'Docker'];
+  // Suggestions: curated keywords + whatever real profiles contain.
+  const specializationOptions = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    const add = (label, tag) => {
+      const key = label?.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      out.push({ label: label.trim(), tag });
+    };
+    rawFreelancers.forEach(f => {
+      add(f.title, 'Role');
+      (f.skills || []).forEach(s => add(s, 'Skill'));
+    });
+    DESIGNATION_KEYWORDS.forEach(d => add(d, 'Role'));
+    SKILL_KEYWORDS.forEach(s => add(s, 'Skill'));
+    return out;
+  }, [rawFreelancers]);
+
+  const locationOptions = useMemo(() => {
+    const seen = new Set();
+    const out = [];
+    const add = (label) => {
+      const key = label?.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      out.push({ label: label.trim() });
+    };
+    rawFreelancers.forEach(f => {
+      if (!f.location) return;
+      add(f.location);
+      // also offer each part, e.g. "Bangalore, India" -> "India"
+      f.location.split(',').forEach(part => add(part));
+    });
+    return out;
+  }, [rawFreelancers]);
+
+  const getRatingPillClass = (r) => {
+    const score = Number(r || 0);
+    if (score >= 4) return 'bg-emerald-500 text-white';
+    if (score >= 2) return 'bg-yellow-500 text-white';
+    return 'bg-red-500 text-white';
+  };
 
   return (
     <>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
         
         {/* Left Column: Property Filter */}
-        <div className="lg:col-span-3">
-          <div className="bg-white border border-gray-200/80 rounded-2xl p-6 sticky top-[100px]">
+        <div className="lg:col-span-3 lg:sticky lg:top-[92px] self-start">
+          <div className="bg-white border border-gray-200/80 rounded-2xl p-6">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
@@ -206,19 +260,25 @@ function FindFreelancersContent() {
             {/* Specialization Skill */}
             <div className="mb-6">
               <label className="block text-[13px] font-medium text-gray-500 mb-2">Specialization</label>
-              <div className="relative">
-                <select 
-                  value={selectedSkill}
-                  onChange={(e) => setSelectedSkill(e.target.value)}
-                  className="w-full bg-[#F5F7F8] hover:bg-gray-100/90 focus:bg-white rounded-xl px-4 py-2.5 text-sm font-medium text-gray-700 appearance-none outline-none ring-1 ring-transparent focus:ring-emerald-500 transition-all cursor-pointer"
-                >
-                  <option value="">All Technologies & Skills</option>
-                  {availableSkills.map(skill => (
-                    <option key={skill} value={skill}>{skill}</option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-gray-400 absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+              <FilterCombobox
+                value={selectedSkill}
+                onChange={setSelectedSkill}
+                options={specializationOptions}
+                placeholder="Skill or role, e.g. React"
+                icon={Search}
+              />
+            </div>
+
+            {/* Location */}
+            <div className="mb-6">
+              <label className="block text-[13px] font-medium text-gray-500 mb-2">Location</label>
+              <FilterCombobox
+                value={locationFilter}
+                onChange={setLocationFilter}
+                options={locationOptions}
+                placeholder="City or country"
+                icon={MapPin}
+              />
             </div>
 
             {/* Minimum Rating */}
@@ -293,87 +353,91 @@ function FindFreelancersContent() {
               )}
             </div>
           ) : (
-            freelancers.map((freelancer, idx) => (
-              <motion.div 
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+            {freelancers.map((freelancer, idx) => {
+              const isSaved = savedFreelancers.includes(freelancer.id);
+              return (
+              <motion.div
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: idx * 0.05 }}
-                key={freelancer.id} 
+                key={freelancer.id}
                 onClick={() => setSelectedFreelancer(freelancer)}
-                className="bg-white border border-gray-200/80 hover:border-gray-300/90 rounded-2xl p-6 relative cursor-pointer transition-all group"
+                className="bg-white border border-gray-200/80 hover:border-gray-300/90 hover:shadow-sm rounded-2xl p-5 relative cursor-pointer transition-all group flex flex-col"
               >
-                <button 
+                {/* Save */}
+                <button
                   onClick={(e) => {
                     e.stopPropagation();
                     toggleSave(freelancer.id);
                   }}
-                  className="absolute top-6 right-6 flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-gray-200 text-xs font-medium text-gray-600 hover:bg-gray-50 transition-colors z-10"
+                  className="absolute top-4 right-4 flex items-center gap-1.5 px-3 py-1 rounded-full border border-gray-200 text-[11px] font-medium text-gray-600 hover:bg-gray-50 transition-colors z-10"
                 >
-                  {savedFreelancers.includes(freelancer.id) ? 'Saved' : 'Save'} <Bookmark className={`w-3.5 h-3.5 ${savedFreelancers.includes(freelancer.id) ? 'fill-emerald-600 text-emerald-600' : ''}`} />
+                  {isSaved ? 'Saved' : 'Save'} <Bookmark className={`w-3 h-3 ${isSaved ? 'fill-emerald-600 text-emerald-600' : ''}`} />
                 </button>
 
-                <div className="flex items-center gap-4 mb-4">
-                  <div className="w-14 h-14 rounded-full overflow-hidden bg-gray-100 shrink-0">
+                {/* Avatar + Color-Coded Rating Pill Directly Below */}
+                <div className="flex flex-col items-center mt-3">
+                  <div className="w-24 h-24 rounded-full overflow-hidden bg-gray-100">
                     <img src={freelancer.imageUrl} alt={freelancer.name} className="w-full h-full object-cover" />
                   </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-medium text-gray-900 group-hover:text-emerald-600 transition-colors">{freelancer.name}</h3>
-                      {freelancer.isVerified && (
-                        <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                      )}
-                    </div>
-                    <p className="text-xs text-gray-500 font-medium">{freelancer.title}</p>
-                    <p className="text-xs text-gray-400 flex items-center gap-1 mt-0.5">
-                      <MapPin className="w-3.5 h-3.5" /> {freelancer.location}
-                    </p>
+                  <div
+                    className={`mt-2 inline-flex items-center gap-1 px-3 py-0.5 rounded-full text-[12px] font-medium tabular-nums ${getRatingPillClass(
+                      freelancer.rating
+                    )}`}
+                  >
+                    <Star className="w-3 h-3 fill-current" />
+                    <span>{Number(freelancer.rating).toFixed(1)}</span>
                   </div>
                 </div>
 
-                <p className="text-sm text-gray-600 mb-4 line-clamp-2 leading-relaxed">
-                  {freelancer.bio}
-                </p>
+                {/* Name & designation */}
+                <div className="text-center mt-3">
+                  <h3 className="text-[19px] font-medium text-gray-900 group-hover:text-emerald-600 transition-colors truncate">
+                    {freelancer.name}
+                  </h3>
+                  <p className="text-[12px] text-gray-500 truncate mt-0.5">{freelancer.title}</p>
+                </div>
 
-                <div className="flex flex-wrap gap-2 mb-6">
+                {/* Location */}
+                {freelancer.location && (
+                  <p className="mt-4 text-[13px] text-gray-800 flex items-center gap-1 truncate">
+                    <MapPin className="w-3.5 h-3.5 text-gray-400 shrink-0" /> {freelancer.location}
+                  </p>
+                )}
+
+                {/* Skills */}
+                <div className="flex flex-wrap items-center gap-1.5 mt-3">
                   {freelancer.skills.slice(0, 4).map(skill => (
-                    <span key={skill} className="px-3 py-1 bg-gray-100 text-gray-700 text-xs font-medium rounded-full">
+                    <span key={skill} className="px-2.5 py-0.5 bg-[#F5F7F8] border border-gray-200/70 text-gray-700 text-[10.5px] font-medium rounded-full">
                       {skill}
                     </span>
                   ))}
                   {freelancer.skills.length > 4 && (
-                    <span className="px-2 py-1 text-gray-400 text-xs font-medium">
+                    <span className="text-gray-400 text-[10.5px] font-medium">
                       +{freelancer.skills.length - 4} more
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center justify-between pt-4 border-t border-gray-50">
-                  <div className="flex items-center gap-4">
-                    <span className="text-lg font-medium text-gray-900">{freelancer.hourlyRate}</span>
-                    <div className="flex items-center gap-1 text-xs font-medium text-gray-600">
-                      <div className="flex items-center text-yellow-400">
-                        <Star className="w-3.5 h-3.5 fill-current" />
-                      </div>
-                      <span>{Number(freelancer.rating).toFixed(1)}</span>
-                      <span className="text-gray-400">({freelancer.reviews})</span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button 
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedFreelancer(freelancer);
-                        handleOpenInvite(freelancer);
-                      }}
-                      className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-medium transition-colors shadow-sm"
-                    >
-                      Hire Talent
-                    </button>
-                  </div>
+                {/* Rate + CTA */}
+                <div className="flex items-center justify-between gap-2 mt-auto pt-5">
+                  <span className="text-[15px] font-medium text-gray-900 whitespace-nowrap">{freelancer.hourlyRate}</span>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedFreelancer(freelancer);
+                      handleOpenInvite(freelancer);
+                    }}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[12px] font-medium transition-colors shrink-0"
+                  >
+                    Hire Talent
+                  </button>
                 </div>
               </motion.div>
-            ))
+              );
+            })}
+            </div>
           )}
         </div>
 
