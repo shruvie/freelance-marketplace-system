@@ -27,9 +27,8 @@ export function getDbPool() {
   if (globalThis.__pgPool) {
     return globalThis.__pgPool;
   }
-  const connectionString =
-    process.env.DATABASE_URL ||
-    'postgresql://neondb_owner:npg_MFBmQVidl2C9@ep-old-truth-b3tssw7g-pooler.c-4.ap-southeast-1.aws.neon.tech/neondb?sslmode=require';
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) throw new Error('DATABASE_URL is not set');
   globalThis.__pgPool = new Pool({
     connectionString,
     ssl: { rejectUnauthorized: false },
