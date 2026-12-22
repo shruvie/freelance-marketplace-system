@@ -199,8 +199,9 @@ const sections = [
     title: 'Contact',
     body: (
       <p>
-        Questions about these Terms? Reach us through our <Link href="/contact">contact page</Link> or the{' '}
-        <Link href="/help">Help Center</Link>.
+        Questions about these Terms? Email us at{' '}
+        <a href="mailto:shrutiverma10a@gmail.com">shrutiverma10a@gmail.com</a>, or visit our{' '}
+        <Link href="/contact">contact page</Link> or <Link href="/help">Help Center</Link>.
       </p>
     ),
   },

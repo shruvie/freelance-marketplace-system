@@ -3,7 +3,7 @@ import LegalPage from '@/components/LegalPage';
 
 export const metadata = {
   title: 'Privacy Policy | Freloz',
-  description: 'How Freloz collects, uses and protects your personal data.',
+  description: 'How Freloz collects, uses, stores, shares and protects your personal data.',
 };
 
 const sections = [
@@ -12,118 +12,185 @@ const sections = [
     title: 'Introduction',
     body: (
       <p>
-        This Privacy Policy explains how Freloz (&ldquo;we&rdquo;, &ldquo;us&rdquo;) collects, uses, shares and protects personal
-        data when you use our freelance marketplace (the &ldquo;Platform&rdquo;). It applies to clients, freelancers and visitors.
-        Please read it together with our <Link href="/terms">Terms of Service</Link>.
+        This Privacy Policy explains how Freloz (&ldquo;we&rdquo;, &ldquo;us&rdquo;) collects, uses, stores, shares and
+        protects personal information when you use our freelance marketplace website and services (the &ldquo;Platform&rdquo;).
+        It applies to clients, freelancers and visitors. Please read it together with our{' '}
+        <Link href="/terms">Terms of Service</Link>.
       </p>
     ),
   },
   {
     id: 'collect',
-    title: 'Data we collect',
+    title: 'Information we collect',
     body: (
       <ul>
         <li>
-          <strong>Account data:</strong> name, email address, password (stored only as a secure hash), role and, if you use Google
-          sign-in, the basic profile information Google shares with us.
+          <strong>Account data:</strong> full name, email address, password (stored only as a one-way cryptographic hash),
+          account role (client or freelancer), and onboarding status.
         </li>
         <li>
-          <strong>Profile data:</strong> title, bio, location, skills, services, hourly rate, availability, work experience,
-          portfolio projects and links, profile photo and banner. For clients, company details you choose to add.
+          <strong>Profile details:</strong> professional title, bio, location, timezone, phone (if provided), skills, services
+          offered, hourly rate, availability, work experience, portfolio projects/links, profile photo and banner. For clients,
+          company name, industry, company size, website and hiring preferences you add.
         </li>
         <li>
-          <strong>Marketplace activity:</strong> projects, proposals, offers, contract versions, milestones, deliverables, reviews,
-          disputes and messages, including files you attach.
+          <strong>Project &amp; marketplace activity:</strong> posted projects, budgets, proposals, shortlisted status,
+          structured offer versions, formal contract drafts and acceptances, milestones, submitted deliverables, written
+          feedback, reviews, disputes and chat messages (including files you attach).
         </li>
         <li>
-          <strong>Payment data:</strong> payment amounts, status and references. Card and bank details are handled by our payment
-          provider, not stored by us.
+          <strong>Payment &amp; ledger data:</strong> agreed project/milestone amounts, payment arrangements, transfer references
+          (such as external UPI or bank transfer references), uploaded payment receipts or proof, confirmation statuses and
+          checkout transaction metadata. Full card or bank account credentials are processed by payment providers and are not
+          stored by Freloz.
         </li>
         <li>
-          <strong>Technical data:</strong> sign-in tokens, device and browser information, IP address and basic usage logs needed
-          to run and secure the Platform.
+          <strong>Technical &amp; session data:</strong> authentication tokens, basic browser/device information, IP address and
+          server logs needed to keep you signed in, enforce access control and protect the Platform.
         </li>
       </ul>
     ),
   },
   {
-    id: 'use',
-    title: 'How we use your data',
-    body: (
-      <ul>
-        <li>to create and secure your account and keep you signed in;</li>
-        <li>to show your public profile to clients and match projects with freelancers;</li>
-        <li>to run proposals, contracts, milestones, payments, messages and disputes;</li>
-        <li>to send service emails such as verification codes, password resets and activity notifications;</li>
-        <li>to provide AI features such as matching suggestions and drafting help;</li>
-        <li>to prevent fraud and abuse, enforce our Terms and meet legal obligations;</li>
-        <li>to understand how the Platform is used and improve it.</li>
-      </ul>
-    ),
-  },
-  {
-    id: 'visible',
-    title: 'What other users can see',
-    body: (
-      <p>
-        Freelancer profiles (name, photo, banner, title, location, skills, services, experience, portfolio projects, links,
-        ratings and completed marketplace work) are visible to other users and may be visible to visitors. Your email address and
-        payment details are not shown on your public profile. Messages, offers and contracts are visible to the parties involved
-        and, where needed to resolve a dispute or investigate abuse, to our administrators.
-      </p>
-    ),
-  },
-  {
-    id: 'sharing',
-    title: 'Service providers we share data with',
+    id: 'google-signin',
+    title: 'Google Sign-In & Google user data',
     body: (
       <>
-        <p>We do not sell your personal data. We share it only with providers who help us run the Platform, for that purpose:</p>
+        <p>
+          If you choose to register or sign in using Google Sign-In, we use standard Google identity permissions (
+          <code>openid</code>, <code>email</code>, <code>profile</code>) and receive only the following basic profile
+          information from Google:
+        </p>
         <ul>
-          <li><strong>Hosting and database</strong> providers that store and serve the Platform and its data.</li>
-          <li><strong>Cloudinary</strong> for storing profile images, portfolio images and chat attachments.</li>
-          <li><strong>Razorpay</strong> for processing payments.</li>
-          <li><strong>Google</strong> for Google sign-in, and Google Gemini for AI features. Text you submit to an AI feature is sent to it to generate a response.</li>
-          <li><strong>Email delivery</strong> providers for service emails.</li>
-          <li>
-            <strong>A public blockchain (Polygon)</strong> where we may record hashes of contract and payment events. These hashes
-            do not reveal your contract text or personal details.
-          </li>
+          <li>your <strong>full name</strong> (to create or display your account name);</li>
+          <li>your <strong>email address</strong> and <strong>email verification status</strong> (to create, identify and authenticate your account); and</li>
+          <li>your <strong>profile picture URL</strong>, if available and requested for your account avatar.</li>
         </ul>
-        <p>We may also disclose data where required by law, or to protect the rights, safety and property of our users or Freloz.</p>
+        <p>
+          We do <strong>not</strong> request access to your Gmail messages, Google Drive, Contacts, Calendar or any private
+          Google workspace data, and we never post on your behalf. Google user data is used strictly to authenticate your
+          identity, create or link your Freloz account and run Platform features you initiate. We never sell Google user data
+          or share it for third-party advertising.
+        </p>
       </>
     ),
   },
   {
-    id: 'cookies',
-    title: 'Cookies and local storage',
+    id: 'use',
+    title: 'How we use your information',
     body: (
-      <p>
-        We use your browser&apos;s storage to keep you signed in and to remember recently loaded pages so the app stays fast. We do
-        not use third-party advertising cookies. You can clear this storage by signing out or through your browser settings.
-      </p>
+      <ul>
+        <li>
+          <strong>Account creation &amp; authentication:</strong> to create your account, verify sign-in credentials (including
+          Google Sign-In), issue signed session tokens and enforce role-based access control.
+        </li>
+        <li>
+          <strong>Marketplace matching &amp; profiles:</strong> to display public freelancer and project profiles, support talent/project
+          search and notify participants about relevant proposals or shortlists.
+        </li>
+        <li>
+          <strong>Communication &amp; project management:</strong> to operate project conversations, pre-contract offer revisions,
+          versioned contracts, contract acceptances, milestone submissions, approvals, external payment confirmations and
+          dispute handling.
+        </li>
+        <li>
+          <strong>Notifications &amp; support:</strong> to send in-app activity notifications, verification/account notices and
+          respond to support requests.
+        </li>
+        <li>
+          <strong>AI assistance:</strong> to provide optional AI-assisted drafting and marketplace suggestions when you use those
+          tools.
+        </li>
+        <li>
+          <strong>Security &amp; legal compliance:</strong> to detect fraud, prevent unauthorized access, maintain contract audit
+          logs, enforce our Terms and comply with applicable laws.
+        </li>
+      </ul>
+    ),
+  },
+  {
+    id: 'storage-security',
+    title: 'Storage and security',
+    body: (
+      <>
+        <p>
+          Account, profile, project, proposal, offer, contract, milestone, payment ledger and message records are stored in
+          managed PostgreSQL databases hosted on cloud infrastructure. Uploaded profile media, portfolio images and chat file
+          attachments are stored via Cloudinary. Short-lived session tokens and UI cache data are stored locally in your
+          browser until you sign out or clear browser storage.
+        </p>
+        <p>
+          We apply technical and organizational safeguards including encrypted HTTPS connections in transit, one-way Argon2id
+          and bcrypt password hashing, HMAC-signed JWT access and refresh tokens, server-side authorization checks on every API
+          endpoint and validated, signed file uploads. While no online system can guarantee absolute security, we encourage
+          strong unique passwords and immediate reporting of any suspected unauthorized access.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: 'sharing',
+    title: 'Sharing of information',
+    body: (
+      <>
+        <p>
+          We do <strong>not</strong> sell or rent your personal information. We share information only as needed to operate
+          the Platform:
+        </p>
+        <ul>
+          <li>
+            <strong>Other Marketplace users:</strong> Freelancer profiles (name, photo, title, location, skills, services,
+            experience, portfolio links, ratings and completed work) and client project posts are visible to users and visitors
+            to enable hiring. Your email address and payment references are hidden from public profiles. Chat messages, offers,
+            contracts, deliverables and payment records are shared only with the participating client and freelancer (and
+            authorized Platform administrators when resolving a dispute or moderating abuse).
+          </li>
+          <li>
+            <strong>Infrastructure &amp; database providers:</strong> cloud hosting and PostgreSQL database services that store and
+            serve the Platform.
+          </li>
+          <li>
+            <strong>Cloudinary:</strong> for storing and delivering profile images and uploaded attachments.
+          </li>
+          <li>
+            <strong>Google:</strong> Google Identity Services for Google Sign-In authentication, and Google Gemini API when you
+            actively submit prompts to AI assistant features.
+          </li>
+          <li>
+            <strong>Payment &amp; email services:</strong> Razorpay when integrated checkout flows are used, and transactional
+            email providers for account notices.
+          </li>
+          <li>
+            <strong>Public verification records (Polygon):</strong> if blockchain verification hashes are recorded for contract
+            events, only cryptographic hashes are stored on-chain—never your contract text, messages or personal contact details.
+          </li>
+          <li>
+            <strong>Legal &amp; safety disclosures:</strong> where required by applicable law, subpoena or court order, or to
+            protect the rights, safety and integrity of Freloz and our users.
+          </li>
+        </ul>
+      </>
     ),
   },
   {
     id: 'retention',
-    title: 'How long we keep data',
+    title: 'Data retention and deletion',
     body: (
-      <p>
-        We keep account and profile data while your account is open. Contract, payment and dispute records may be kept for longer
-        where needed for legal, tax or accounting purposes, or to resolve disputes. Blockchain hashes are permanent by design.
-        When data is no longer needed we delete or anonymize it.
-      </p>
-    ),
-  },
-  {
-    id: 'security',
-    title: 'Security',
-    body: (
-      <p>
-        We protect your data with measures such as encrypted connections (HTTPS), hashed passwords, signed access tokens, access
-        checks on every request and signed, validated file uploads. No system is perfectly secure, so please use a strong, unique
-        password and tell us if you suspect unauthorized access.
-      </p>
+      <>
+        <p>
+          We retain your account, profile and marketplace information for as long as your account remains active or as needed to
+          provide our services. Records related to executed contracts, milestone approvals, payment confirmations and resolved
+          disputes may be retained longer where required for audit integrity, tax/accounting rules, fraud prevention or legal
+          compliance. Immutable cryptographic hashes written to a public blockchain cannot be altered or erased.
+        </p>
+        <p>
+          You can update most profile details directly from your account settings, and you may request account closure and
+          deletion of your personal data at any time by emailing{' '}
+          <a href="mailto:shrutiverma10a@gmail.com">shrutiverma10a@gmail.com</a> from your registered email address (or after
+          verifying your identity). Upon verification, we delete or anonymize your personal data within 30 days, except for
+          records we are legally required to retain.
+        </p>
+      </>
     ),
   },
   {
@@ -131,40 +198,53 @@ const sections = [
     title: 'Your rights and choices',
     body: (
       <>
-        <p>Depending on where you live, you may have the right to:</p>
+        <p>Depending on your location, you may have the right to:</p>
         <ul>
-          <li>access the personal data we hold about you and get a copy of it;</li>
-          <li>correct inaccurate data, most of which you can edit directly on your profile and settings;</li>
-          <li>delete your account and data, subject to records we must keep;</li>
-          <li>object to or restrict certain processing, and withdraw consent where we rely on it;</li>
-          <li>complain to your local data protection authority.</li>
+          <li>request access to and a copy of the personal data we hold about you;</li>
+          <li>correct inaccurate or outdated profile details in your account settings;</li>
+          <li>request deletion of your account and personal information;</li>
+          <li>revoke Google account access from your Google Account permissions settings at any time;</li>
+          <li>object to or restrict certain processing and withdraw consent where processing relies on consent.</li>
         </ul>
-        <p>To make a request, contact us using the details below. We may need to verify your identity first.</p>
       </>
+    ),
+  },
+  {
+    id: 'cookies',
+    title: 'Cookies and browser storage',
+    body: (
+      <p>
+        Freloz uses browser storage (such as <code>localStorage</code> and <code>sessionStorage</code>) strictly to maintain
+        your login session tokens and cache workspace views so navigation remains responsive. We do not use third-party
+        advertising or cross-site tracking cookies. You can clear browser storage at any time by signing out or clearing site
+        data in your browser settings.
+      </p>
     ),
   },
   {
     id: 'children',
     title: 'Children',
-    body: <p>The Platform is not intended for anyone under 18, and we do not knowingly collect their personal data.</p>,
+    body: <p>The Platform is intended for users aged 18 and older, and we do not knowingly collect personal information from minors.</p>,
   },
   {
     id: 'changes',
     title: 'Changes to this policy',
     body: (
       <p>
-        We may update this policy as the Platform changes. We will post the new version here with a new &ldquo;Last
-        updated&rdquo; date and, for material changes, notify you by email or in the app.
+        We may update this Privacy Policy as the Platform evolves. When we make changes, we will update the &ldquo;Last
+        updated&rdquo; date below and notify you in the app or by email for material updates.
       </p>
     ),
   },
   {
     id: 'contact',
-    title: 'Contact us',
+    title: 'Contact information',
     body: (
       <p>
-        For privacy questions or requests, reach us through our <Link href="/contact">contact page</Link> or the{' '}
-        <Link href="/help">Help Center</Link>.
+        If you have any questions about this Privacy Policy, Google user data practices, or would like to request data access
+        or deletion, email us directly at{' '}
+        <a href="mailto:shrutiverma10a@gmail.com">shrutiverma10a@gmail.com</a>. You can also visit our{' '}
+        <Link href="/contact">Contact page</Link> or <Link href="/help">Help Center</Link>.
       </p>
     ),
   },
@@ -175,7 +255,7 @@ export default function PrivacyPolicyPage() {
     <LegalPage
       eyebrow="Legal"
       title="Privacy Policy"
-      intro="What personal data Freloz collects, why we collect it, who we share it with and the choices you have."
+      intro="What personal data Freloz collects (including via Google Sign-In), how we use, store and protect it, when it is shared, and how to request deletion or contact us."
       updated="December 22, 2026"
       sections={sections}
       related={{ href: '/terms', label: 'Terms of Service' }}
