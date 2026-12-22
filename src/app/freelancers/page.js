@@ -1,8 +1,9 @@
 'use client';
+import { SkeletonRegion, CardGridSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Star, MapPin, Award, Search, Filter, ShieldCheck, Loader2 } from 'lucide-react';
+import { Star, MapPin, Award, Search, Filter, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
 
@@ -66,10 +67,7 @@ export default function FreelancersPage() {
         </div>
 
         {loading ? (
-          <div className="py-24 flex flex-col items-center justify-center space-y-3">
-            <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
-            <p className="text-sm font-medium text-gray-500">Fetching verified AI talent from database...</p>
-          </div>
+          <SkeletonRegion label="Loading talent"><CardGridSkeleton count={6} /></SkeletonRegion>
         ) : filteredFreelancers.length === 0 ? (
           <div className="bg-white rounded-3xl p-12 text-center text-gray-500">
             No talent found matching your criteria.
@@ -122,7 +120,7 @@ export default function FreelancersPage() {
 
                   <div className="flex flex-wrap gap-2 mb-8">
                     {freelancer.skills.slice(0, 3).map(skill => (
-                      <span key={skill} className="px-3 py-1 bg-gray-50 text-gray-600 text-xs font-medium rounded-lg border border-gray-100">
+                      <span key={skill} className="px-3 py-1 bg-gray-50 text-gray-600 text-xs font-medium rounded-lg">
                         {skill}
                       </span>
                     ))}

@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, CardListSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -120,11 +121,7 @@ function ClientProposalsContent() {
       </div>
 
       {loading ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="h-44 rounded-2xl bg-[#F5F7F8] border border-gray-200/80 animate-pulse" />
-          ))}
-        </div>
+        <SkeletonRegion label="Loading proposals"><CardListSkeleton count={3} lines={3} /></SkeletonRegion>
       ) : filtered.length === 0 ? (
         <div className="bg-white border border-gray-200/80 rounded-2xl p-12 text-center space-y-2">
           <div className="w-11 h-11 rounded-full bg-[#F5F7F8] border border-gray-200/80 flex items-center justify-center mx-auto mb-2">
@@ -150,7 +147,7 @@ function ClientProposalsContent() {
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-[16.5px] font-medium text-gray-900">{prop.freelancerName}</h2>
                     {prop.freelancerVerified && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[11px] font-medium">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-medium">
                         <ShieldCheck className="w-3 h-3" /> Verified
                       </span>
                     )}
@@ -252,7 +249,7 @@ function ClientProposalsContent() {
 
 export default function ClientProposalsPage() {
   return (
-    <Suspense fallback={<div className="h-64 rounded-2xl bg-[#F5F7F8] border border-gray-200/80 animate-pulse" />}>
+    <Suspense fallback={<SkeletonRegion label="Loading proposals"><CardListSkeleton count={3} lines={3} /></SkeletonRegion>}>
       <ClientProposalsContent />
     </Suspense>
   );

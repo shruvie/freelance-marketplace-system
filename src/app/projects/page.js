@@ -1,7 +1,8 @@
 'use client';
+import { SkeletonRegion, CardListSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect } from 'react';
-import { Search, Loader2 } from 'lucide-react';
+import { Search } from 'lucide-react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
 import ProjectCard from '@/components/ProjectCard';
@@ -73,10 +74,7 @@ export default function ProjectsPage() {
         </div>
 
         {loading ? (
-          <div className="py-24 flex flex-col items-center justify-center space-y-3">
-            <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
-            <p className="text-sm font-medium text-gray-500">Fetching live projects from database...</p>
-          </div>
+          <SkeletonRegion label="Loading projects"><CardListSkeleton count={4} lines={2} /></SkeletonRegion>
         ) : filteredProjects.length === 0 ? (
           <div className="bg-white border border-gray-200/80 rounded-2xl p-12 text-center text-gray-500">
             No projects found matching your criteria.

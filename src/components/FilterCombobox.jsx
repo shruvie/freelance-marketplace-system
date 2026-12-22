@@ -8,8 +8,20 @@ import { X } from 'lucide-react';
  * picking a suggestion fills the input with it.
  *
  * options: [{ label: string, tag?: string }]
+ * onPick (optional): called with the label when a suggestion is chosen.
+ * inputClassName (optional): replaces the default input styling.
  */
-export default function FilterCombobox({ value, onChange, options, placeholder, icon: Icon, maxResults = 8 }) {
+export default function FilterCombobox({
+  value,
+  onChange,
+  options,
+  placeholder,
+  icon: Icon,
+  maxResults = 8,
+  onPick,
+  inputClassName,
+  ariaLabel,
+}) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const rootRef = useRef(null);
@@ -40,6 +52,7 @@ export default function FilterCombobox({ value, onChange, options, placeholder, 
   const pick = (opt) => {
     onChange(opt.label);
     setOpen(false);
+    onPick?.(opt.label);
   };
 
   const onKeyDown = (e) => {
@@ -77,11 +90,16 @@ export default function FilterCombobox({ value, onChange, options, placeholder, 
         onFocus={() => setOpen(true)}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
+        aria-label={ariaLabel || placeholder}
         role="combobox"
         aria-expanded={open}
         aria-controls={listId}
         aria-autocomplete="list"
-        className={`w-full bg-[#F5F7F8] hover:bg-gray-100/90 focus:bg-white rounded-xl ${Icon ? 'pl-10' : 'pl-4'} pr-9 py-2.5 text-sm font-medium text-gray-800 placeholder-gray-400 outline-none ring-1 ring-transparent focus:ring-emerald-500 transition-all`}
+        className={
+          inputClassName
+            ? `${inputClassName} ${Icon ? 'pl-10' : ''} pr-9`
+            : `w-full bg-[#F5F7F8] hover:bg-gray-100/90 focus:bg-white rounded-xl ${Icon ? 'pl-10' : 'pl-4'} pr-9 py-2.5 text-sm font-medium text-gray-800 placeholder-gray-400 outline-none ring-1 ring-transparent focus:ring-emerald-500 transition-all`
+        }
       />
       {value && (
         <button

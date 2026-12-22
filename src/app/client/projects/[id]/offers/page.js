@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, DetailSkeleton } from '@/components/Skeleton';
 
 import { Suspense, use } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -21,7 +22,7 @@ function ClientOffersContent({ projectId }) {
 export default function ClientProjectOffersPage({ params }) {
   const resolved = use(params);
   return (
-    <Suspense fallback={<div className="p-10 text-center text-sm text-gray-500">Loading offer terms...</div>}>
+    <Suspense fallback={<SkeletonRegion label="Loading offer terms"><DetailSkeleton /></SkeletonRegion>}>
       <ClientOffersContent projectId={resolved?.id} />
     </Suspense>
   );

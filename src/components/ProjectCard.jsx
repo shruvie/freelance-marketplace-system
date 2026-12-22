@@ -2,7 +2,7 @@
 
 import { motion } from 'framer-motion';
 import Link from 'next/link';
-import { Bookmark, Clock, MapPin, Users, ArrowUpRight } from 'lucide-react';
+import { Bookmark, Clock, MapPin, Users, ArrowUpRight, Layers } from 'lucide-react';
 import ClientIdentityBlock, { formatProjectBudget } from './ClientIdentityBlock';
 
 const EASE_OUT_EXPO = [0.22, 1, 0.36, 1];
@@ -83,51 +83,56 @@ export default function ProjectCard({
         </p>
       )}
 
-      {/* Metadata & Required Skills Tags */}
-      <div className="flex flex-wrap items-center gap-2 mb-5">
-        {experienceLevel && (
-          <span className="px-3 py-1 bg-[#F5F7F8] text-gray-700 text-xs font-medium rounded-full">
-            {experienceLevel}
-          </span>
-        )}
-        {duration && (
-          <span className="inline-flex items-center gap-1 px-3 py-1 bg-[#F5F7F8] text-gray-700 text-xs font-medium rounded-full">
-            <Clock className="w-3 h-3 text-gray-400" />
-            {duration}
-          </span>
-        )}
-        {skills.slice(0, 4).map((skill) => (
-          <span
-            key={skill}
-            className="px-3 py-1 bg-emerald-50/70 text-emerald-700 text-xs font-medium rounded-full"
-          >
-            {skill}
-          </span>
-        ))}
-        {skills.length > 4 && (
-          <span className="text-xs font-medium text-gray-400 px-1">
-            +{skills.length - 4} more
-          </span>
-        )}
-      </div>
+      {/* Metrics Row: Level, Duration, Proposal Count & Location */}
+      {(experienceLevel || duration || proposalCount !== null || location) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-medium text-gray-500 mb-4">
+          {experienceLevel && (
+            <span className="inline-flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-gray-400" />
+              {experienceLevel}
+            </span>
+          )}
+          {duration && (
+            <span className="inline-flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-gray-400" />
+              {duration}
+            </span>
+          )}
+          {proposalCount !== null && (
+            <span className="inline-flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-gray-400" />
+              {proposalCount === 0
+                ? 'Be the first to submit a proposal'
+                : `${proposalCount} proposal${proposalCount === 1 ? '' : 's'}`}
+            </span>
+          )}
+          {location && (
+            <span className="inline-flex items-center gap-1 text-gray-500">
+              <MapPin className="w-3.5 h-3.5 text-gray-400" />
+              {location}
+            </span>
+          )}
+        </div>
+      )}
 
-      {/* Real Proposal Count & Location */}
-      <div className="flex flex-wrap items-center gap-4 text-xs font-medium text-gray-500 mb-5">
-        {proposalCount !== null && (
-          <span className="inline-flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5 text-gray-400" />
-            {proposalCount === 0
-              ? 'Be the first to submit a proposal'
-              : `${proposalCount} proposal${proposalCount === 1 ? '' : 's'}`}
-          </span>
-        )}
-        {location && (
-          <span className="inline-flex items-center gap-1 text-gray-400">
-            <MapPin className="w-3.5 h-3.5" />
-            {location}
-          </span>
-        )}
-      </div>
+      {/* Skills Badges Only */}
+      {skills.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 mb-5">
+          {skills.slice(0, 4).map((skill) => (
+            <span
+              key={skill}
+              className="px-3 py-1 bg-emerald-50/70 text-emerald-700 text-xs font-medium rounded-full"
+            >
+              {skill}
+            </span>
+          ))}
+          {skills.length > 4 && (
+            <span className="text-xs font-medium text-gray-400 px-1">
+              +{skills.length - 4} more
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Footer: Budget & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-gray-100">

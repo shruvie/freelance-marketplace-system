@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, DetailSkeleton } from '@/components/Skeleton';
 
 import { Suspense, use } from 'react';
 import ContractReviewWorkspace from '@/components/workflow/ContractReviewWorkspace';
@@ -6,7 +7,7 @@ import ContractReviewWorkspace from '@/components/workflow/ContractReviewWorkspa
 export default function ClientContractReviewPage({ params }) {
   const resolved = use(params);
   return (
-    <Suspense fallback={<div className="p-10 text-center text-sm text-gray-500">Loading contract review...</div>}>
+    <Suspense fallback={<SkeletonRegion label="Loading contract review"><DetailSkeleton /></SkeletonRegion>}>
       <ContractReviewWorkspace contractId={resolved?.id} rolePrefix="client" />
     </Suspense>
   );

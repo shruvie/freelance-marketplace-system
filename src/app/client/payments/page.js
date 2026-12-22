@@ -1,13 +1,18 @@
 'use client';
+import { SkeletonRegion, TableSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
+import { readPageCache, writePageCache } from '@/lib/pageCache';
 import { CreditCard, ShieldCheck, Clock } from 'lucide-react';
 import toast from 'react-hot-toast';
 
+const PAGE_KEY = 'client:payments';
+
 export default function ClientPaymentsPage() {
-  const [workspace, setWorkspace] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [cached] = useState(() => readPageCache(PAGE_KEY));
+  const [workspace, setWorkspace] = useState(cached ?? null);
+  const [loading, setLoading] = useState(!cached);
 
   useEffect(() => {
     (async () => {
@@ -15,6 +20,7 @@ export default function ClientPaymentsPage() {
         const me = await api.auth.me();
         const ws = await api.clients.getWorkspace(me.id);
         setWorkspace(ws);
+        writePageCache(PAGE_KEY, ws);
       } catch (err) {
         if (err?.message !== 'Not authenticated') {
           toast.error(err.message || 'Failed to load payment history', { id: 'load-payments-err' });
@@ -63,7 +69,7 @@ export default function ClientPaymentsPage() {
 
       <div className="bg-white border border-gray-200/80 rounded-2xl p-6">
         {loading ? (
-          <div className="h-48 rounded-xl bg-[#F5F7F8] animate-pulse" />
+          <SkeletonRegion label="Loading payments"><TableSkeleton bare rows={4} cols={4} /></SkeletonRegion>
         ) : payments.length === 0 ? (
           <div className="p-10 rounded-xl bg-[#F5F7F8] border border-gray-200/80 text-center space-y-2">
             <p className="text-[15px] font-medium text-gray-900">No payments recorded yet</p>
@@ -98,7 +104,7 @@ export default function ClientPaymentsPage() {
                       ${pay.amount.toLocaleString()} {pay.currency}
                     </td>
                     <td className="py-3.5 pr-4">
-                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[11.5px] font-medium capitalize">
+                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11.5px] font-medium capitalize">
                         {pay.status}
                       </span>
                     </td>

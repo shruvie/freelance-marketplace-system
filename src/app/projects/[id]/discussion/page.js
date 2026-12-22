@@ -1,35 +1,46 @@
 'use client';
 
-import { Suspense, use } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { Suspense, use, useEffect } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import AuthGuard from '@/components/AuthGuard';
-import ProjectDiscussionWorkspace from '@/components/workflow/ProjectDiscussionWorkspace';
+import { api } from '@/lib/api';
 
-function DiscussionContent({ projectId }) {
+function RedirectSharedDiscussion({ projectId }) {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const proposalId = searchParams?.get('proposal_id') || null;
-  const freelancerId = searchParams?.get('freelancer_id') || null;
 
-  return (
-    <ProjectDiscussionWorkspace
-      projectId={projectId}
-      initialProposalId={proposalId}
-      initialFreelancerId={freelancerId}
-    />
-  );
+  useEffect(() => {
+    let active = true;
+    async function go() {
+      const me = await api.auth.me().catch(() => null);
+      if (!active) return;
+      const role = (me?.role || '').toLowerCase() === 'client' ? 'client' : 'freelancer';
+      const qs = new URLSearchParams();
+      if (projectId) qs.set('project_id', String(projectId));
+      const proposalId = searchParams?.get('proposal_id');
+      const freelancerId = searchParams?.get('freelancer_id') || searchParams?.get('partner_id');
+      const panel = searchParams?.get('panel');
+      if (proposalId) qs.set('proposal_id', proposalId);
+      if (freelancerId) qs.set('partner_id', freelancerId);
+      if (panel) qs.set('panel', panel);
+      router.replace(`/${role}/messages?${qs.toString()}`);
+    }
+    go();
+    return () => {
+      active = false;
+    };
+  }, [projectId, router, searchParams]);
+
+  return null;
 }
 
 export default function SharedProjectDiscussionPage({ params }) {
   const resolved = use(params);
   return (
     <AuthGuard requireOnboarding={true}>
-      <div className="min-h-screen bg-white">
-        <div className="mx-auto max-w-[1400px] px-4 sm:px-6 pt-2 pb-10">
-          <Suspense fallback={<div className="p-10 text-center text-sm text-gray-500">Loading discussion...</div>}>
-            <DiscussionContent projectId={resolved?.id} />
-          </Suspense>
-        </div>
-      </div>
+      <Suspense fallback={null}>
+        <RedirectSharedDiscussion projectId={resolved?.id} />
+      </Suspense>
     </AuthGuard>
   );
 }

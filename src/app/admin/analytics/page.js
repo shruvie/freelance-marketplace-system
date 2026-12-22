@@ -1,1 +1,6 @@
-export default function Page() { return (<main className='p-8'><h1>admin/analytics</h1></main>); }
+'use client';
+import AdminSectionView from '@/components/admin/AdminSectionView';
+
+export default function AdminAnalyticsPage() {
+  return <AdminSectionView section="analytics" />;
+}

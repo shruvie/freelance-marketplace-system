@@ -44,8 +44,19 @@ import {
   completeOnboardingInDb,
 } from '@/lib/auth-server';
 import { handleWorkflowProxy } from '@/lib/workflow-proxy';
+import { createProfileMediaUpload } from '@/lib/profile-media';
 
 const BACKEND_URL = (process.env.BACKEND_API_URL || 'https://freelance-marketplace-backend-1.onrender.com/api').replace(/\/$/, '');
+
+// Returns an error response unless the request is signed in as the given user
+async function rejectUnlessUser(req, userId) {
+  const user = await getUserFromAuthHeader(req.headers.get('authorization'));
+  if (user && String(user.id) === String(userId)) return null;
+  return new Response(JSON.stringify({ detail: user ? 'Not allowed' : 'Could not validate credentials' }), {
+    status: user ? 403 : 401,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
 
 async function handle(req, { params }) {
   const resolvedParams = await params;
@@ -614,6 +625,9 @@ async function handle(req, { params }) {
       const userId = url.searchParams.get('user_id');
       const partnerId = url.searchParams.get('partner_id');
 
+      const denied = await rejectUnlessUser(req, userId);
+      if (denied) return denied;
+
       if (partnerId && userId) {
         const thread = await fetchThreadMessagesFromDb(userId, partnerId);
         return new Response(JSON.stringify(thread), {
@@ -649,6 +663,8 @@ async function handle(req, { params }) {
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      const denied = await rejectUnlessUser(req, sender_id);
+      if (denied) return denied;
       const created = await sendMessageInDb({
         senderId: sender_id,
         receiverId: receiver_id,
@@ -810,6 +826,9 @@ async function handle(req, { params }) {
           headers: { 'Content-Type': 'application/json' },
         });
       }
+      // Only the signed-in user may change their own settings.
+      const denied = await rejectUnlessUser(req, body.user_id);
+      if (denied) return denied;
       const res = await updateUserSettingsInDb(body.user_id, body);
       return new Response(JSON.stringify(res), {
         status: 200,
@@ -818,7 +837,31 @@ async function handle(req, { params }) {
     } catch (err) {
       console.error('Error updating settings:', err);
       return new Response(JSON.stringify({ detail: err.message || 'Failed to save settings' }), {
-        status: 500,
+        status: err.status || 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 5k. Signed upload for profile images (photo, banner, project screenshots)
+  if (req.method === 'POST' && targetPath === 'users/profile-media/upload') {
+    try {
+      const user = await getUserFromAuthHeader(req.headers.get('authorization'));
+      if (!user) {
+        return new Response(JSON.stringify({ detail: 'Could not validate credentials' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const body = await req.json().catch(() => ({}));
+      const upload = createProfileMediaUpload(user.id, body.kind, body.file_name);
+      return new Response(JSON.stringify(upload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Could not start upload' }), {
+        status: err.status || 500,
         headers: { 'Content-Type': 'application/json' },
       });
     }

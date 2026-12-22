@@ -1,23 +1,34 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { motion } from 'framer-motion';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
-  ArrowRight,
-  Calendar,
-  FileText,
-  Loader2,
+  ArrowUpRight,
+  FileSignature,
   MessageSquare,
   ShieldCheck,
+  Search,
 } from 'lucide-react';
 import { api } from '@/lib/api';
-import StatusBadge from '@/components/workflow/StatusBadge';
+import UnderlineTabs from '@/components/UnderlineTabs';
+import FloatingListTable, { formatListDate } from '@/components/FloatingListTable';
 import toast from 'react-hot-toast';
 
+const CONTRACT_STATUS_LABELS = {
+  active: 'Active',
+  completed: 'Complete',
+  pending_acceptance: 'Pending Review',
+  revision_requested: 'Revision Req.',
+  draft_review: 'Draft Review',
+  cancelled: 'Cancelled',
+};
+
 export default function FreelancerContracts() {
+  const router = useRouter();
   const [contracts, setContracts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
 
   const loadContracts = useCallback(async () => {
     setLoading(true);
@@ -38,153 +49,110 @@ export default function FreelancerContracts() {
     loadContracts();
   }, [loadContracts]);
 
+  const tableRows = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return contracts
+      .filter(
+        (c) =>
+          !q ||
+          c.projectTitle?.toLowerCase().includes(q) ||
+          c.client?.name?.toLowerCase().includes(q)
+      )
+      .map((c) => {
+        const totalMs = c.milestoneCount || 0;
+        const doneMs = c.completedMilestoneCount || 0;
+        const needsAction =
+          (c.status === 'pending_acceptance' || c.status === 'revision_requested') &&
+          !c.freelancerAccepted;
+
+        return {
+          id: c.id,
+          projectTitle: c.projectTitle,
+          projectSub: `Contract #${c.id} · v${c.latestVersionNumber} · ${doneMs}/${totalMs} milestones`,
+          counterpartyName: c.client?.name || 'Client',
+          counterpartyAvatar: c.client?.avatar || null,
+          sortDate: c.startDate || c.createdAt,
+          dateLabel: formatListDate(c.startDate || c.createdAt),
+          amount: Number(c.agreedPrice || 0),
+          amountLabel: `${c.currency || 'USD'} ${Number(c.agreedPrice || 0).toLocaleString()}`,
+          statusKey: c.status,
+          statusLabel: CONTRACT_STATUS_LABELS[c.status] || String(c.status || '').replace(/_/g, ' '),
+          href: needsAction ? `/freelancer/contracts/${c.id}/review` : `/freelancer/contracts/${c.id}`,
+          actions: [
+            {
+              label: 'Open Workspace',
+              icon: ArrowUpRight,
+              tone: 'emerald',
+              href: `/freelancer/contracts/${c.id}`,
+            },
+            {
+              label: needsAction ? 'Review & Accept' : 'View Agreement',
+              icon: ShieldCheck,
+              tone: 'blue',
+              href: `/freelancer/contracts/${c.id}/review`,
+            },
+            {
+              label: 'Project Discussion',
+              icon: MessageSquare,
+              tone: 'neutral',
+              href: `/freelancer/messages?project_id=${c.projectId}${c.client?.id ? `&partner_id=${c.client.id}` : ''}`,
+            },
+          ],
+        };
+      });
+  }, [contracts, searchTerm]);
+
   return (
-    <div className="max-w-5xl mx-auto py-8 space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-medium text-gray-900 tracking-tight">My Contracts</h1>
-          <p className="text-sm text-gray-500 mt-1 font-medium">
-            Review contract drafts, submit milestone deliverables, and confirm external payment records
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2.5">
-          <Link
-            href="/freelancer/applications"
-            className="px-4 py-2.5 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-sm font-medium transition-colors"
-          >
-            My Applications
-          </Link>
-          <Link
-            href="/freelancer/find-projects"
-            className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-medium transition-colors shadow-xs"
-          >
-            Explore More Jobs
-          </Link>
+    <div className="space-y-6 pb-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-200/80 pb-1">
+        <UnderlineTabs
+          layoutId="freelancer-contracts-nav"
+          value="contracts"
+          onChange={(val) => {
+            if (val === 'milestones') router.push('/freelancer/milestones');
+          }}
+          tabs={[
+            { value: 'contracts', label: `All Contracts (${contracts.length})` },
+            { value: 'milestones', label: 'Milestones & Deliverables' },
+          ]}
+        />
+        <div className="relative w-full sm:w-72 mb-1.5">
+          <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            type="text"
+            placeholder="Search contracts..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 bg-[#F5F7F8] focus:bg-white border border-gray-200/80 rounded-full text-[13px] font-medium focus:outline-none focus:border-emerald-500 transition-all"
+          />
         </div>
       </div>
 
-      {loading ? (
-        <div className="py-20 flex flex-col items-center justify-center space-y-3">
-          <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
-          <p className="text-sm font-medium text-gray-500">Loading your contracts...</p>
-        </div>
-      ) : contracts.length === 0 ? (
-        <div className="bg-white rounded-2xl p-12 border border-gray-200/80 text-center space-y-3">
-          <FileText className="w-10 h-10 text-gray-300 mx-auto" />
-          <h3 className="text-base font-medium text-gray-900">No contracts yet</h3>
-          <p className="text-xs text-gray-500 max-w-md mx-auto">
-            Once you and a client agree on structured terms and generate a contract draft, it will appear here for review, mutual acceptance, and milestone execution.
-          </p>
-          <Link
-            href="/freelancer/applications"
-            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"
-          >
-            Check Applications &amp; Offers
-          </Link>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-5">
-          {contracts.map((c, idx) => {
-            const totalMs = c.milestoneCount || 0;
-            const doneMs = c.completedMilestoneCount || 0;
-            const progress = totalMs > 0 ? Math.round((doneMs / totalMs) * 100) : 0;
-            const needsAction =
-              c.status === 'pending_acceptance' || c.status === 'revision_requested';
-
-            return (
-              <motion.div
-                key={c.id}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: idx * 0.04 }}
-                className="bg-white rounded-2xl p-6 border border-gray-200/80 shadow-xs space-y-4"
+      <FloatingListTable
+        counterpartyHeader="Client"
+        rows={tableRows}
+        statusOptions={['Active', 'Pending Review', 'Complete']}
+        loading={loading}
+        emptyState={
+          <div className="bg-white rounded-2xl p-12 border border-gray-200/80 text-center space-y-3">
+            <div className="w-11 h-11 rounded-full bg-[#F5F7F8] border border-gray-200/80 flex items-center justify-center mx-auto">
+              <FileSignature className="w-5 h-5 text-gray-500" />
+            </div>
+            <h3 className="text-[15px] font-medium text-gray-900">No contracts yet</h3>
+            <p className="text-[13px] text-gray-500 max-w-md mx-auto">
+              Once you and a client agree on structured terms and generate a contract draft, it will appear here for review, mutual acceptance, and milestone execution.
+            </p>
+            <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+              <Link
+                href="/freelancer/applications"
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-emerald-600 text-white text-[13px] font-medium hover:bg-emerald-700"
               >
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <StatusBadge status={c.status} />
-                      <span className="text-xs text-gray-500">Contract #{c.id} · v{c.latestVersionNumber}</span>
-                    </div>
-                    <h3 className="text-lg font-medium text-gray-900">{c.projectTitle}</h3>
-                    <p className="text-xs text-gray-500 font-medium flex flex-wrap items-center gap-3">
-                      <span>Client: {c.client?.name || 'Client'}</span>
-                      <span className="inline-flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5" />
-                        {c.startDate
-                          ? `Start ${new Date(c.startDate).toLocaleDateString()}`
-                          : 'Awaiting mutual activation'}
-                      </span>
-                    </p>
-                  </div>
-
-                  <div className="text-right">
-                    <div className="text-lg font-medium text-gray-900">
-                      {c.currency || 'USD'} {Number(c.agreedPrice || 0).toLocaleString()}
-                    </div>
-                    <div className="text-xs text-gray-500 font-medium">
-                      Confirmed paid: {c.currency || 'USD'} {Number(c.confirmedValue || 0).toLocaleString()}
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs text-gray-500 font-medium mb-1.5">
-                    <span>
-                      Milestones: {doneMs} of {totalMs} approved/completed
-                    </span>
-                    <span>{progress}%</span>
-                  </div>
-                  <div className="h-2 w-full bg-gray-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-emerald-600 rounded-full transition-all"
-                      style={{ width: `${progress}%` }}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-gray-100 text-xs font-medium">
-                  <div className="flex items-center gap-2 text-gray-600">
-                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                    {needsAction ? (
-                      <span>
-                        Client accepted: {c.clientAccepted ? 'Yes' : 'Pending'} · Your acceptance:{' '}
-                        {c.freelancerAccepted ? 'Recorded' : 'Required'}
-                      </span>
-                    ) : (
-                      <span>Active contractual workspace &amp; external payment ledger</span>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link
-                      href={`/freelancer/projects/${c.projectId}/discussion`}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-gray-200 hover:bg-gray-50 rounded-xl text-gray-700"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" /> Discussion
-                    </Link>
-                    <Link
-                      href={`/freelancer/contracts/${c.id}/review`}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-colors ${
-                        needsAction && !c.freelancerAccepted
-                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                          : 'border border-gray-200 hover:bg-gray-50 text-gray-700'
-                      }`}
-                    >
-                      {needsAction && !c.freelancerAccepted ? 'Review & Accept Contract' : 'View Agreement'}
-                    </Link>
-                    <Link
-                      href={`/freelancer/contracts/${c.id}`}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-gray-900 hover:bg-gray-800 text-white rounded-xl transition-colors"
-                    >
-                      Open Workspace <ArrowRight className="w-3.5 h-3.5" />
-                    </Link>
-                  </div>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      )}
+                Check Proposals &amp; Offers
+              </Link>
+            </div>
+          </div>
+        }
+      />
     </div>
   );
 }

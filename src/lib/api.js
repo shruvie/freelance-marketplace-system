@@ -1,3 +1,5 @@
+import { clearPageCache } from './pageCache';
+
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || '/api/proxy').trim();
 
 const _memCache = new Map();
@@ -41,6 +43,7 @@ function dedupedGet(key, ttlMs, fetcher) {
 
 function clearAuthCache() {
   invalidateCache('me:');
+  clearPageCache();
   if (typeof window !== 'undefined') {
     try {
       sessionStorage.removeItem(ME_STORAGE_KEY);
@@ -294,6 +297,34 @@ export const api = {
       }
       clearAuthCache();
       return res.json();
+    },
+    // Uploads an image straight to storage; returns its public URL.
+    // kind: 'avatar' | 'banner' | 'project'
+    uploadProfileMedia: async (kind, file) => {
+      if (!file) throw new Error('No file selected');
+      if (!/^image\/(png|jpe?g|gif|webp)$/i.test(file.type)) {
+        throw new Error('Please choose a PNG, JPG, GIF or WebP image');
+      }
+      if (file.size > 5 * 1024 * 1024) throw new Error('Images must be 5 MB or smaller');
+      const res = await fetch(`${API_URL}/users/profile-media/upload`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify({ kind, file_name: file.name }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Could not start upload');
+      }
+      const { uploadUrl, fields } = await res.json();
+      const form = new FormData();
+      Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+      form.append('file', file);
+      const uploaded = await fetch(uploadUrl, { method: 'POST', body: form });
+      const data = await uploaded.json().catch(() => ({}));
+      if (!uploaded.ok || !data.secure_url) {
+        throw new Error(data.error?.message || 'Image upload failed');
+      }
+      return data.secure_url;
     },
     updateSettings: async (userId, data) => {
       const res = await fetch(`${API_URL}/users/settings`, {
@@ -724,6 +755,29 @@ export const api = {
       }
       return res.json();
     },
+    uploadFile: async (projectId, file, participant) => {
+      const res = await fetch(`${API_URL}/discussions/projects/${projectId}/uploads`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify({ ...participant, file_name: file.name }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to start upload');
+      }
+      const { uploadUrl, fields } = await res.json();
+
+      // The file goes straight to storage, which avoids the hosting limit on request size
+      const form = new FormData();
+      Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+      form.append('file', file);
+      const uploaded = await fetch(uploadUrl, { method: 'POST', body: form });
+      if (!uploaded.ok) {
+        const err = await uploaded.json().catch(() => ({}));
+        throw new Error(err.error?.message || 'Failed to upload file');
+      }
+      return { name: file.name, size: file.size, public_id: fields.public_id };
+    },
     sendMessage: async (projectId, payload) => {
       const res = await fetch(`${API_URL}/discussions/projects/${projectId}/messages`, {
         method: 'POST',
@@ -734,6 +788,7 @@ export const api = {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || 'Failed to send message');
       }
+      invalidateCache('convs:');
       return res.json();
     },
   },

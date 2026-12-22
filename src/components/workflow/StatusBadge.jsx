@@ -1,61 +1,67 @@
 'use client';
 
 const BADGE_STYLES = {
-  // Offer statuses
-  draft: 'bg-gray-100 text-gray-700 border-gray-200/80',
-  pending_response: 'bg-amber-50 text-amber-700 border-amber-200/80',
-  counteroffered: 'bg-sky-50 text-sky-700 border-sky-200/80',
-  accepted: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
-  declined: 'bg-red-50 text-red-700 border-red-200/80',
-  withdrawn: 'bg-gray-100 text-gray-600 border-gray-200/80',
-  superseded: 'bg-slate-100 text-slate-600 border-slate-200/80',
+  // Offer statuses (solid crisp minimal pills)
+  draft: 'bg-gray-200 text-gray-700',
+  pending_response: 'bg-amber-500 text-white',
+  counteroffered: 'bg-sky-500 text-white',
+  accepted: 'bg-emerald-600 text-white',
+  declined: 'bg-red-500 text-white',
+  withdrawn: 'bg-gray-200 text-gray-700',
+  superseded: 'bg-gray-200 text-gray-600',
   // Contract & milestone statuses
-  pending_acceptance: 'bg-amber-50 text-amber-700 border-amber-200/80',
-  draft_review: 'bg-amber-50 text-amber-700 border-amber-200/80',
-  revision_requested: 'bg-orange-50 text-orange-700 border-orange-200/80',
-  active: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
-  completed: 'bg-emerald-50 text-emerald-800 border-emerald-200/80',
-  closed: 'bg-gray-100 text-gray-700 border-gray-200/80',
-  shortlisted: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
-  not_started: 'bg-gray-100 text-gray-700 border-gray-200/80',
-  in_progress: 'bg-sky-50 text-sky-700 border-sky-200/80',
-  submitted: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
-  approved: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+  pending_acceptance: 'bg-amber-500 text-white',
+  draft_review: 'bg-amber-500 text-white',
+  revision_requested: 'bg-orange-500 text-white',
+  active: 'bg-emerald-600 text-white',
+  completed: 'bg-emerald-600 text-white',
+  closed: 'bg-gray-200 text-gray-700',
+  shortlisted: 'bg-emerald-600 text-white',
+  not_started: 'bg-gray-200 text-gray-700',
+  in_progress: 'bg-sky-500 text-white',
+  submitted: 'bg-indigo-500 text-white',
+  approved: 'bg-emerald-600 text-white',
   // Payment statuses
-  unpaid: 'bg-gray-100 text-gray-600 border-gray-200/80',
-  pending_confirmation: 'bg-amber-50 text-amber-700 border-amber-200/80',
-  recorded: 'bg-amber-50 text-amber-700 border-amber-200/80',
-  confirmed: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
-  disputed: 'bg-red-50 text-red-700 border-red-200/80',
+  unpaid: 'bg-gray-200 text-gray-700',
+  pending_confirmation: 'bg-amber-500 text-white',
+  recorded: 'bg-amber-500 text-white',
+  confirmed: 'bg-emerald-600 text-white',
+  disputed: 'bg-red-500 text-white',
 };
 
 const LABEL_MAP = {
-  not_started: 'Not Started',
-  in_progress: 'In Progress',
-  submitted: 'Submitted',
-  revision_requested: 'Revision Requested',
-  approved: 'Approved',
-  completed: 'Completed',
-  pending_acceptance: 'Pending Acceptance',
-  draft_review: 'Draft Review',
-  pending_confirmation: 'Pending Confirmation',
-  unpaid: 'Unpaid',
-  recorded: 'Recorded',
-  confirmed: 'Confirmed',
-  disputed: 'Disputed',
-  pending_response: 'Pending Response',
+  not_started: 'not started',
+  in_progress: 'in progress',
+  submitted: 'submitted',
+  revision_requested: 'revision requested',
+  approved: 'approved',
+  completed: 'completed',
+  pending_acceptance: 'pending acceptance',
+  draft_review: 'draft review',
+  pending_confirmation: 'pending confirmation',
+  unpaid: 'unpaid',
+  recorded: 'recorded',
+  confirmed: 'confirmed',
+  disputed: 'disputed',
+  pending_response: 'pending approval',
+  accepted: 'accepted',
+  declined: 'declined',
+  withdrawn: 'withdrawn',
+  superseded: 'superseded',
+  counteroffered: 'counteroffered',
+  draft: 'draft',
 };
 
-export default function StatusBadge({ status, className = '' }) {
+export default function StatusBadge({ status, label: customLabel = null, className = '' }) {
   const raw = String(status || 'pending').trim();
   const key = raw.toLowerCase().replace(/\s+/g, '_');
-  const style = BADGE_STYLES[key] || 'bg-gray-100 text-gray-700 border-gray-200/80';
-  const label = LABEL_MAP[key] || raw.replace(/_/g, ' ');
+  const style = BADGE_STYLES[key] || 'bg-gray-200 text-gray-700';
+  const text = customLabel || LABEL_MAP[key] || raw.replace(/_/g, ' ').toLowerCase();
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11.5px] font-medium capitalize whitespace-nowrap ${style} ${className}`}
+      className={`inline-flex items-center px-3 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap ${style} ${className}`}
     >
-      {label}
+      {text}
     </span>
   );
 }

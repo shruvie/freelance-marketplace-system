@@ -5,6 +5,7 @@ import {
   listMyProjectDiscussionsFromDb,
   getProjectDiscussionFromDb,
   sendProjectDiscussionMessageInDb,
+  createDiscussionUploadInDb,
   listProjectOffersFromDb,
   getOfferDetailFromDb,
   createOfferInDb,
@@ -85,6 +86,21 @@ export async function handleWorkflowProxy(req, targetPath, url) {
       return jsonRes(
         await sendProjectDiscussionMessageInDb(m[1], user, {
           message: body.message,
+          attachment: body.attachment || null,
+          proposalId: body.proposal_id || null,
+          freelancerId: body.freelancer_id || null,
+        }),
+        201
+      );
+    }
+
+    m = cleanPath.match(/^discussions\/projects\/(\d+)\/uploads$/);
+    if (method === 'POST' && m) {
+      const user = await requireAuthUser(req);
+      const body = await req.json().catch(() => ({}));
+      return jsonRes(
+        await createDiscussionUploadInDb(m[1], user, {
+          fileName: body.file_name,
           proposalId: body.proposal_id || null,
           freelancerId: body.freelancer_id || null,
         }),

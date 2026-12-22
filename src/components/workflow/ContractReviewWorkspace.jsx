@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, DetailSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
@@ -11,7 +12,6 @@ import {
   FileCheck2,
   History,
   Info,
-  Loader2,
   Lock,
   MessageSquare,
   RefreshCw,
@@ -155,10 +155,7 @@ export default function ContractReviewWorkspace({ contractId, rolePrefix = '' })
 
   if (loading) {
     return (
-      <div className="max-w-6xl mx-auto px-6 py-16 flex flex-col items-center justify-center space-y-3">
-        <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
-        <p className="text-sm font-medium text-gray-500">Loading contract review & acceptance...</p>
-      </div>
+      <SkeletonRegion label="Loading contract review" className="max-w-6xl mx-auto px-6 py-6"><DetailSkeleton /></SkeletonRegion>
     );
   }
 
@@ -190,7 +187,8 @@ export default function ContractReviewWorkspace({ contractId, rolePrefix = '' })
     contract_id: String(contract.id),
     freelancer_id: String(contract.freelancer?.id || ''),
   }).toString()}`;
-  const discussionUrl = `/${baseRole}/projects/${contract.projectId}/discussion?freelancer_id=${contract.freelancer?.id || ''}`;
+  const discussionPartnerId = baseRole === 'client' ? contract.freelancer?.id : contract.client?.id;
+  const discussionUrl = `/${baseRole}/messages?project_id=${contract.projectId}${discussionPartnerId ? `&partner_id=${discussionPartnerId}` : ''}`;
 
   const canAcceptCurrent =
     isViewingCurrent &&

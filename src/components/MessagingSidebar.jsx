@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, ListRowsSkeleton, ChatThreadSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -10,7 +11,6 @@ import {
   ChevronLeft,
   Plus,
   CheckCheck,
-  Loader2,
   ArrowUpRight,
   User,
 } from 'lucide-react';
@@ -368,9 +368,7 @@ export default function MessagingSidebar({
                     <div className="flex-1 overflow-y-auto p-3 space-y-1.5 bg-[#FAFAFB]">
                       {showNewChat ? (
                         loadingContacts ? (
-                          <div className="py-12 flex justify-center">
-                            <Loader2 className="w-6 h-6 text-emerald-500 animate-spin" />
-                          </div>
+                          <SkeletonRegion label="Loading contacts"><ListRowsSkeleton count={5} onTint /></SkeletonRegion>
                         ) : filteredContacts.length === 0 ? (
                           <div className="py-12 text-center text-xs text-gray-400 font-medium">
                             No matching contacts found.
@@ -403,16 +401,16 @@ export default function MessagingSidebar({
                           ))
                         )
                       ) : loading ? (
-                        <div className="space-y-2.5 p-2">
+                        <div className="space-y-2.5 p-2" role="status" aria-busy="true">
                           {[1, 2, 3].map((i) => (
                             <div
                               key={i}
-                              className="bg-white rounded-2xl p-3.5 animate-pulse flex items-center gap-3"
+                              className="bg-white rounded-2xl p-3.5 flex items-center gap-3"
                             >
-                              <div className="w-10 h-10 rounded-full bg-gray-100 shrink-0" />
+                              <div className="w-10 h-10 rounded-full skeleton shrink-0" />
                               <div className="flex-1 space-y-2">
-                                <div className="h-3.5 bg-gray-100 rounded w-1/2" />
-                                <div className="h-3 bg-gray-100 rounded w-4/5" />
+                                <div className="h-3.5 skeleton rounded w-1/2" />
+                                <div className="h-3 skeleton rounded w-4/5" />
                               </div>
                             </div>
                           ))}
@@ -538,9 +536,7 @@ export default function MessagingSidebar({
                     {/* Messages Scrollable Area */}
                     <div className="flex-1 overflow-y-auto p-4 space-y-3">
                       {loadingThread ? (
-                        <div className="h-full flex items-center justify-center">
-                          <Loader2 className="w-6 h-6 text-emerald-500 animate-spin" />
-                        </div>
+                        <SkeletonRegion label="Loading messages"><ChatThreadSkeleton count={5} /></SkeletonRegion>
                       ) : threadMessages.length === 0 ? (
                         <div className="h-full flex flex-col items-center justify-center text-center px-6">
                           <p className="text-xs font-medium text-gray-400">

@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, DetailSkeleton } from '@/components/Skeleton';
 
 import { Suspense, use } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -18,7 +19,7 @@ function FreelancerContractWorkspaceInner({ contractId }) {
 export default function FreelancerContractWorkspacePage({ params }) {
   const resolved = use(params);
   return (
-    <Suspense fallback={<div className="p-10 text-center text-sm text-gray-500">Loading contract workspace...</div>}>
+    <Suspense fallback={<SkeletonRegion label="Loading contract workspace"><DetailSkeleton /></SkeletonRegion>}>
       <FreelancerContractWorkspaceInner contractId={resolved?.id} />
     </Suspense>
   );

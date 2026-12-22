@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, ProfileSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
@@ -53,7 +54,7 @@ export default function Profile() {
     }
   };
 
-  if (loading) return <div className="h-screen flex items-center justify-center">Loading...</div>;
+  if (loading) return <SkeletonRegion label="Loading profile" className="max-w-5xl mx-auto px-6 py-8"><ProfileSkeleton /></SkeletonRegion>;
   if (!user) return null;
 
   return (

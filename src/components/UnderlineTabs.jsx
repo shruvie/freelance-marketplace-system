@@ -8,7 +8,10 @@ import { motion } from 'framer-motion';
  */
 export default function UnderlineTabs({ tabs, value, onChange, layoutId = 'underline-tabs', className = '' }) {
   return (
-    <div role="tablist" className={`flex items-center gap-6 overflow-x-auto no-scrollbar ${className}`}>
+    <div
+      role="tablist"
+      className={`flex items-center gap-6 overflow-x-auto overflow-y-hidden no-scrollbar [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] ${className}`}
+    >
       {tabs.map((tab) => {
         const active = tab.value === value;
         return (

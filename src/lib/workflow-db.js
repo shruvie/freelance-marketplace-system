@@ -1,4 +1,5 @@
 import { getDbPool } from '@/lib/db';
+import { attachmentOnlyText, createChatUpload, normalizeChatAttachment, readMessageAttachments } from '@/lib/chat-attachments';
 
 function httpErr(message, status = 400) {
   const err = new Error(message);
@@ -260,7 +261,12 @@ export async function getPublicFreelancerProfileFromDb(freelancerId) {
     `SELECT u.id, u.name, u.role, u.is_verified, u.created_at,
             p.title, p.bio, p.location, p.country, p.hourly_rate, p.experience_years,
             p.availability, p.expected_hours, p.skills, p.services_offered,
-            p.portfolio_url, p.github_url, p.linkedin_url, p.profile_image,
+            p.portfolio_url, p.github_url, p.linkedin_url, p.profile_image, p.employment_status,
+            -- read through to_jsonb so the profile still loads before the showcase migration runs
+            to_jsonb(p) -> 'work_experience' AS work_experience,
+            to_jsonb(p) -> 'past_projects' AS past_projects,
+            to_jsonb(p) ->> 'banner_image' AS banner_image,
+            to_jsonb(p) ->> 'portfolio_label' AS portfolio_label,
             (SELECT COUNT(*) FROM contracts c WHERE c.freelancer_id = u.id AND c.status = 'completed') as completed_count,
             (SELECT COUNT(*) FROM contracts c WHERE c.freelancer_id = u.id AND c.status = 'active') as active_count,
             (SELECT AVG(r.rating) FROM reviews r WHERE r.reviewee_id = u.id) as avg_rating,
@@ -280,12 +286,63 @@ export async function getPublicFreelancerProfileFromDb(freelancerId) {
   }
 
   const reviewCount = Number(r.review_count || 0);
+
+  // Contract history for the profile's "Client Projects" tab: completed work
+  // first (with the client's review when one exists), then work in progress.
+  const historyRes = await db.query(
+    `SELECT c.id AS contract_id, c.status, c.closed_at, c.activated_at, c.created_at,
+            pr.id AS project_id, pr.title, pr.description, pr.category, pr.skills, pr.attachments,
+            rv.rating, rv.comment
+     FROM contracts c
+     JOIN projects pr ON pr.id = c.project_id
+     LEFT JOIN LATERAL (
+       SELECT rating, comment FROM reviews
+       WHERE contract_id = c.id AND reviewee_id = c.freelancer_id
+       ORDER BY created_at DESC LIMIT 1
+     ) rv ON true
+     WHERE c.freelancer_id = $1 AND c.status IN ('completed', 'active')
+     ORDER BY (c.status = 'completed') DESC, COALESCE(c.closed_at, c.activated_at, c.created_at) DESC
+     LIMIT 20`,
+    [fid]
+  );
+  const workHistory = historyRes.rows.map((h) => {
+    let projectSkills = [];
+    if (Array.isArray(h.skills)) projectSkills = h.skills.filter(Boolean);
+    else if (typeof h.skills === 'string') {
+      projectSkills = h.skills.replace(/[{}"']/g, '').split(',').map(s => s.trim()).filter(Boolean);
+    }
+    let imageUrl = null;
+    try {
+      const parsed = h.attachments ? JSON.parse(h.attachments) : [];
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.files) ? parsed.files : [];
+      const urls = list.map((a) => (typeof a === 'string' ? a : a?.url)).filter(Boolean);
+      imageUrl = urls.find((u) => /\.(png|jpe?g|gif|webp|avif)(\?|$)/i.test(u)) || null;
+    } catch (_) {}
+    const finishedAt = h.closed_at || h.activated_at || h.created_at;
+    return {
+      contractId: h.contract_id,
+      projectId: h.project_id,
+      status: h.status,
+      title: h.title,
+      description: h.description || '',
+      category: h.category || null,
+      skills: projectSkills,
+      imageUrl,
+      date: finishedAt ? new Date(finishedAt).toISOString() : null,
+      rating: h.rating != null ? Number(h.rating) : null,
+      review: h.comment || null,
+    };
+  });
+
   return {
     id: r.id,
     name: r.name,
     role: r.role,
     isVerified: Boolean(r.is_verified),
     memberSince: r.created_at ? new Date(r.created_at).getFullYear().toString() : null,
+    memberSinceDate: r.created_at ? new Date(r.created_at).toISOString() : null,
+    employmentStatus: r.employment_status || null,
+    workHistory,
     title: r.title || 'Independent Specialist',
     bio: r.bio || '',
     location: r.location || r.country || null,
@@ -295,7 +352,14 @@ export async function getPublicFreelancerProfileFromDb(freelancerId) {
     expectedHours: r.expected_hours || null,
     skills,
     servicesOffered: r.services_offered || null,
+    services: r.services_offered
+      ? String(r.services_offered).split(',').map((s) => s.trim()).filter(Boolean)
+      : [],
+    banner: r.banner_image || null,
+    workExperience: Array.isArray(r.work_experience) ? r.work_experience : [],
+    pastProjects: Array.isArray(r.past_projects) ? r.past_projects : [],
     portfolioUrl: r.portfolio_url || null,
+    portfolioLabel: r.portfolio_label || null,
     githubUrl: r.github_url || null,
     linkedinUrl: r.linkedin_url || null,
     avatar: r.profile_image || null,
@@ -487,6 +551,27 @@ export async function listMyProjectDiscussionsFromDb(user) {
   return items;
 }
 
+function serializeDiscussionMessage(m, sender) {
+  return {
+    id: m.id,
+    conversationId: m.conversation_id,
+    projectId: m.project_id,
+    proposalId: m.proposal_id,
+    contractId: m.contract_id,
+    senderId: m.sender_id,
+    senderName: sender?.name || 'User',
+    senderRole: sender?.role || 'user',
+    receiverId: m.receiver_id,
+    messageType: m.message_type || 'user',
+    eventType: m.event_type || null,
+    metadata: parseJsonSafe(m.metadata_json, null),
+    message: m.message,
+    ...readMessageAttachments(m),
+    isRead: Boolean(m.is_read),
+    createdAt: m.created_at ? new Date(m.created_at).toISOString() : null,
+  };
+}
+
 export async function getProjectDiscussionFromDb(projectId, user, { proposalId = null, freelancerId = null } = {}) {
   const db = getDbPool();
   const { project, proposal, targetFreelancerId } = await assertProjectParticipant(db, projectId, user, {
@@ -522,12 +607,27 @@ export async function getProjectDiscussionFromDb(projectId, user, { proposalId =
     }));
   }
 
+  const countRes = await db.query(
+    `SELECT COUNT(*) AS total,
+            COUNT(*) FILTER (WHERE COALESCE(is_shortlisted, false) OR status = 'shortlisted') AS shortlisted
+     FROM proposals WHERE project_id = $1`,
+    [project.id]
+  );
+
   const projectObj = {
     id: project.id,
     title: project.title,
     category: project.category,
     budget: Number(project.budget || 0),
     budgetType: project.budget_type || 'fixed',
+    hourlyMin: project.hourly_min ?? null,
+    hourlyMax: project.hourly_max ?? null,
+    experienceLevel: project.experience_level || null,
+    skills: Array.isArray(project.skills) ? project.skills : [],
+    createdAt: project.created_at ? new Date(project.created_at).toISOString() : null,
+    proposalCount: Number(countRes.rows[0].total),
+    // Only the client sees how many applicants are shortlisted
+    shortlistedCount: isClient ? Number(countRes.rows[0].shortlisted) : null,
     estimatedDuration: project.estimated_duration || null,
     deadline: project.deadline ? new Date(project.deadline).toISOString() : null,
     status: project.status,
@@ -556,11 +656,6 @@ export async function getProjectDiscussionFromDb(projectId, user, { proposalId =
     proposalId: proposal?.id || null,
   });
 
-  await db.query(
-    `UPDATE messages SET is_read = true WHERE conversation_id = $1 AND receiver_id = $2 AND is_read = false`,
-    [conv.id, user.id]
-  );
-
   const [msgsRes, offerRes, contractRes] = await Promise.all([
     db.query(
       `SELECT * FROM messages WHERE conversation_id = $1 ORDER BY created_at ASC, id ASC`,
@@ -575,6 +670,13 @@ export async function getProjectDiscussionFromDb(projectId, user, { proposalId =
       [project.id, project.client_id, targetFreelancerId]
     ),
   ]);
+
+  if (msgsRes.rows.some((m) => Number(m.receiver_id) === Number(user.id) && !m.is_read)) {
+    db.query(
+      `UPDATE messages SET is_read = true WHERE conversation_id = $1 AND receiver_id = $2 AND is_read = false`,
+      [conv.id, user.id]
+    ).catch(() => {});
+  }
 
   const usersById = {};
   if (clientUser) usersById[clientUser.id] = clientUser;
@@ -605,23 +707,7 @@ export async function getProjectDiscussionFromDb(projectId, user, { proposalId =
         }
       : null,
     conversationId: conv.id,
-    messages: msgsRes.rows.map(m => ({
-      id: m.id,
-      conversationId: m.conversation_id,
-      projectId: m.project_id,
-      proposalId: m.proposal_id,
-      contractId: m.contract_id,
-      senderId: m.sender_id,
-      senderName: usersById[m.sender_id]?.name || 'User',
-      senderRole: usersById[m.sender_id]?.role || 'user',
-      receiverId: m.receiver_id,
-      messageType: m.message_type || 'user',
-      eventType: m.event_type || null,
-      metadata: parseJsonSafe(m.metadata_json, null),
-      message: m.message,
-      isRead: Boolean(m.is_read),
-      createdAt: m.created_at ? new Date(m.created_at).toISOString() : null,
-    })),
+    messages: msgsRes.rows.map(m => serializeDiscussionMessage(m, usersById[m.sender_id])),
     offer,
     contract: contractRow
       ? {
@@ -635,10 +721,26 @@ export async function getProjectDiscussionFromDb(projectId, user, { proposalId =
   };
 }
 
-export async function sendProjectDiscussionMessageInDb(projectId, user, { message, proposalId = null, freelancerId = null }) {
+export async function createDiscussionUploadInDb(projectId, user, { fileName, proposalId = null, freelancerId = null }) {
   const db = getDbPool();
-  const text = String(message || '').trim();
-  if (!text) throw httpErr('Message cannot be empty', 400);
+  const { project, proposal, targetFreelancerId } = await assertProjectParticipant(db, projectId, user, {
+    proposalId,
+    freelancerId,
+  });
+  if (!targetFreelancerId) throw httpErr('Select a freelancer participant to message', 400);
+  const conv = await ensureProjectConversation(db, {
+    projectId: project.id,
+    clientId: project.client_id,
+    freelancerId: targetFreelancerId,
+    proposalId: proposal?.id || null,
+  });
+  return createChatUpload(conv.id, fileName);
+}
+
+export async function sendProjectDiscussionMessageInDb(projectId, user, { message, attachment = null, proposalId = null, freelancerId = null }) {
+  const db = getDbPool();
+  const typedText = String(message || '').trim();
+  if (!typedText && !attachment) throw httpErr('Message cannot be empty', 400);
 
   const { project, proposal, targetFreelancerId } = await assertProjectParticipant(db, projectId, user, {
     proposalId,
@@ -653,42 +755,37 @@ export async function sendProjectDiscussionMessageInDb(projectId, user, { messag
     proposalId: proposal?.id || null,
   });
   const receiverId = user.id === project.client_id ? targetFreelancerId : project.client_id;
+  const savedAttachment = attachment ? normalizeChatAttachment(conv.id, attachment) : null;
+  const text = typedText || attachmentOnlyText(savedAttachment.name);
 
-  const ins = await db.query(
-    `INSERT INTO messages (sender_id, receiver_id, project_id, proposal_id, conversation_id, contract_id, message_type, message, is_read, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 'user', $7, false, NOW())
-     RETURNING *`,
-    [user.id, receiverId, project.id, proposal?.id || null, conv.id, conv.contract_id || null, text]
-  );
+  const [ins] = await Promise.all([
+    db.query(
+      `INSERT INTO messages (sender_id, receiver_id, project_id, proposal_id, conversation_id, contract_id, message_type, message, attachments, is_read, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 'user', $7, $8, false, NOW())
+       RETURNING *`,
+      [
+        user.id,
+        receiverId,
+        project.id,
+        proposal?.id || null,
+        conv.id,
+        conv.contract_id || null,
+        text,
+        savedAttachment ? JSON.stringify([savedAttachment]) : null,
+      ]
+    ),
+    createNotification(db, {
+      userId: receiverId,
+      title: `New message on ${project.title}`,
+      content: `${user.name}: ${text.slice(0, 140)}`,
+      type: 'discussion_message',
+      linkUrl: `/projects/${project.id}/discussion?freelancer_id=${targetFreelancerId}`,
+      projectId: project.id,
+      proposalId: proposal?.id || null,
+    }),
+  ]);
 
-  await createNotification(db, {
-    userId: receiverId,
-    title: `New message on ${project.title}`,
-    content: `${user.name}: ${text.slice(0, 140)}`,
-    type: 'discussion_message',
-    linkUrl: `/projects/${project.id}/discussion?freelancer_id=${targetFreelancerId}`,
-    projectId: project.id,
-    proposalId: proposal?.id || null,
-  });
-
-  const m = ins.rows[0];
-  return {
-    id: m.id,
-    conversationId: m.conversation_id,
-    projectId: m.project_id,
-    proposalId: m.proposal_id,
-    contractId: m.contract_id,
-    senderId: m.sender_id,
-    senderName: user.name,
-    senderRole: user.role,
-    receiverId: m.receiver_id,
-    messageType: 'user',
-    eventType: null,
-    metadata: null,
-    message: m.message,
-    isRead: false,
-    createdAt: m.created_at ? new Date(m.created_at).toISOString() : new Date().toISOString(),
-  };
+  return serializeDiscussionMessage(ins.rows[0], user);
 }
 
 export async function listProjectOffersFromDb(projectId, user, { freelancerId = null } = {}) {
@@ -877,7 +974,18 @@ export async function createOfferInDb(user, payload) {
         eventType: evType,
         title: evTitle,
         description: `${user.name} proposed ${currency} ${total.toLocaleString()} across ${parsedMilestones.length} milestone(s). ${changeSum}`,
-        metadata: { offer_id: offerId, version_number: nextNum, total_price: total, currency },
+        metadata: {
+          offer_id: offerId,
+          version_number: nextNum,
+          total_price: total,
+          currency,
+          milestones_count: parsedMilestones.length,
+          estimated_start_date: startDt.toISOString(),
+          completion_deadline: endDt.toISOString(),
+          scope_summary: String(payload.scope_summary || '').trim(),
+          payment_arrangement: String(payload.payment_arrangement || '').trim(),
+          revision_policy: String(payload.revision_policy || '').trim(),
+        },
         clientId: project.client_id,
         freelancerId: targetFreelancerId,
       });
@@ -998,6 +1106,9 @@ export async function sendDraftOfferInDb(offerId, user) {
   await db.query(`UPDATE offer_versions SET status = 'Pending Response', sent_at = NOW() WHERE id = $1`, [ver.id]);
   await db.query(`UPDATE offers SET status = 'Pending Response', conversation_id = $1, updated_at = NOW() WHERE id = $2`, [conv.id, offer.id]);
 
+  const msCountRes = await db.query(`SELECT COUNT(*) FROM offer_milestones WHERE offer_version_id = $1`, [ver.id]);
+  const msCount = Number(msCountRes.rows[0]?.count || 0);
+
   await logActivity(db, {
     projectId: offer.project_id,
     proposalId: offer.proposal_id,
@@ -1007,7 +1118,18 @@ export async function sendDraftOfferInDb(offerId, user) {
     eventType: 'offer_proposed',
     title: `Offer v${ver.version_number} Proposed`,
     description: `${user.name} sent offer v${ver.version_number} for ${ver.currency} ${Number(ver.total_price).toLocaleString()}.`,
-    metadata: { offer_id: offer.id, version_number: ver.version_number, total_price: Number(ver.total_price) },
+    metadata: {
+      offer_id: offer.id,
+      version_number: ver.version_number,
+      total_price: Number(ver.total_price),
+      currency: ver.currency || 'USD',
+      milestones_count: msCount,
+      estimated_start_date: ver.estimated_start_date ? new Date(ver.estimated_start_date).toISOString() : null,
+      completion_deadline: ver.completion_deadline ? new Date(ver.completion_deadline).toISOString() : null,
+      scope_summary: ver.scope_summary || null,
+      payment_arrangement: ver.payment_arrangement || null,
+      revision_policy: ver.revision_policy || null,
+    },
     clientId: offer.client_id,
     freelancerId: offer.freelancer_id,
   });
@@ -1142,7 +1264,18 @@ export async function counterofferInDb(offerId, user, payload) {
         eventType: 'offer_countered',
         title: `Counteroffer v${nextNum} Proposed`,
         description: `${user.name} counteroffered ${currency} ${total.toLocaleString()}. Changes: ${changeSum}`,
-        metadata: { offer_id: offer.id, version_number: nextNum, total_price: total },
+        metadata: {
+          offer_id: offer.id,
+          version_number: nextNum,
+          total_price: total,
+          currency,
+          milestones_count: parsedMilestones.length,
+          estimated_start_date: startDt.toISOString(),
+          completion_deadline: endDt.toISOString(),
+          scope_summary: String(payload.scope_summary || '').trim(),
+          payment_arrangement: String(payload.payment_arrangement || '').trim(),
+          revision_policy: String(payload.revision_policy || '').trim(),
+        },
         clientId: offer.client_id,
         freelancerId: offer.freelancer_id,
       });

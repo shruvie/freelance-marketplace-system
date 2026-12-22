@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, ProfileSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
@@ -38,10 +39,7 @@ export default function ClientProfilePage() {
 
   if (loading) {
     return (
-      <div className="space-y-4">
-        <div className="h-44 rounded-2xl bg-[#F5F7F8] border border-gray-200/80 animate-pulse" />
-        <div className="h-64 rounded-2xl bg-[#F5F7F8] border border-gray-200/80 animate-pulse" />
-      </div>
+      <SkeletonRegion label="Loading profile"><ProfileSkeleton /></SkeletonRegion>
     );
   }
 
@@ -55,7 +53,7 @@ export default function ClientProfilePage() {
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-[22px] font-medium text-gray-900">{profile.name || 'Client Account'}</h1>
             {profile.isVerified && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[12px] font-medium">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[12px] font-medium">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 Verified Account
               </span>

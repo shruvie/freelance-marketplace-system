@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, CardListSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -19,6 +20,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { readPageCache, writePageCache } from '@/lib/pageCache';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
@@ -28,10 +30,14 @@ import ClientIdentityBlock, { formatProjectBudget } from '@/components/ClientIde
 const EASE_OUT_EXPO = [0.22, 1, 0.36, 1];
 
 function FindProjectsContent() {
-  const [user, setUser] = useState(null);
-  const [rawProjects, setRawProjects] = useState([]);
-  const [projects, setProjects] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const searchParams = useSearchParams();
+  const searchQ = searchParams?.get('q') || '';
+  const [cached] = useState(() => readPageCache(`freelancer:find-projects:${searchQ}`));
+
+  const [user, setUser] = useState(cached?.user ?? null);
+  const [rawProjects, setRawProjects] = useState(cached?.projects ?? []);
+  const [projects, setProjects] = useState(cached?.projects ?? []);
+  const [loading, setLoading] = useState(!cached);
   const [selectedProject, setSelectedProject] = useState(null);
   const [savedProjects, setSavedProjects] = useState([]);
 
@@ -55,9 +61,6 @@ function FindProjectsContent() {
   const [budgetTypeFilter, setBudgetTypeFilter] = useState('');
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
-
-  const searchParams = useSearchParams();
-  const searchQ = searchParams?.get('q') || '';
 
   useEffect(() => {
     const syncSaved = () => {
@@ -88,7 +91,14 @@ function FindProjectsContent() {
   useEffect(() => {
     let active = true;
     async function initLoad() {
-      setLoading(true);
+      const cacheKey = `freelancer:find-projects:${searchQ}`;
+      const snapshot = readPageCache(cacheKey);
+      if (snapshot) {
+        setRawProjects(snapshot.projects);
+        setProjects(snapshot.projects);
+      } else {
+        setLoading(true);
+      }
       try {
         const me = await api.auth.me().catch(() => null);
         if (!active) return;
@@ -100,6 +110,7 @@ function FindProjectsContent() {
         if (!active) return;
         setRawProjects(data || []);
         setProjects(data || []);
+        writePageCache(cacheKey, { user: me, projects: data || [] });
       } catch (err) {
         console.error('Failed to fetch projects:', err);
         toast.error('Failed to load projects from server');
@@ -310,12 +321,12 @@ function FindProjectsContent() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, ease: EASE_OUT_EXPO }}
-            className="bg-white border border-gray-200/80 rounded-2xl p-6 sticky top-[100px]"
+            className="bg-white border border-gray-200/80 rounded-2xl p-6 sticky top-[92px]"
           >
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="w-4 h-4 text-emerald-600" />
-                <h2 className="text-base font-medium text-gray-900">Property Filter</h2>
+                <h2 className="text-base font-medium text-gray-900">Project Filters</h2>
               </div>
               <button
                 onClick={resetFilters}
@@ -429,27 +440,27 @@ function FindProjectsContent() {
           </AnimatePresence>
 
           {loading ? (
-            <div className="space-y-5">
+            <div className="space-y-5" role="status" aria-busy="true">
               {[1, 2, 3].map((item) => (
                 <div
                   key={item}
-                  className="bg-white border border-gray-200/80 rounded-2xl p-6 animate-pulse space-y-4"
+                  className="bg-white border border-gray-200/80 rounded-2xl p-6 space-y-4"
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-gray-100" />
+                      <div className="w-10 h-10 rounded-xl skeleton" />
                       <div className="space-y-2">
-                        <div className="h-3.5 w-32 bg-gray-100 rounded" />
-                        <div className="h-2.5 w-24 bg-gray-100 rounded" />
+                        <div className="h-3.5 w-32 skeleton rounded" />
+                        <div className="h-2.5 w-24 skeleton rounded" />
                       </div>
                     </div>
-                    <div className="h-7 w-16 bg-gray-100 rounded-full" />
+                    <div className="h-7 w-16 skeleton rounded-full" />
                   </div>
-                  <div className="h-5 w-3/4 bg-gray-100 rounded" />
-                  <div className="h-3.5 w-full bg-gray-100 rounded" />
+                  <div className="h-5 w-3/4 skeleton rounded" />
+                  <div className="h-3.5 w-full skeleton rounded" />
                   <div className="flex items-center justify-between pt-2">
-                    <div className="h-6 w-24 bg-gray-100 rounded" />
-                    <div className="h-10 w-32 bg-gray-100 rounded-xl" />
+                    <div className="h-6 w-24 skeleton rounded" />
+                    <div className="h-10 w-32 skeleton rounded-xl" />
                   </div>
                 </div>
               ))}
@@ -1106,7 +1117,7 @@ function FindProjectsContent() {
 
 export default function FindProjects() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-white" />}>
+    <Suspense fallback={<SkeletonRegion label="Loading projects"><CardListSkeleton count={3} lines={2} /></SkeletonRegion>}>
       <FindProjectsContent />
     </Suspense>
   );

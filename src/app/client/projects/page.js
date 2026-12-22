@@ -1,8 +1,10 @@
 'use client';
+import { SkeletonRegion, TableSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
+import { readPageCache, writePageCache } from '@/lib/pageCache';
 import EmptyProjectsState from '@/components/EmptyProjectsState';
 import UnderlineTabs from '@/components/UnderlineTabs';
 import {
@@ -35,6 +37,7 @@ const STATUS_STYLE = {
 };
 
 const STAR_KEY = 'starred_projects';
+const PAGE_KEY = 'client:projects';
 
 const formatDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
@@ -73,11 +76,12 @@ function Checkbox({ checked, indeterminate, onChange, label }) {
 
 export default function ClientProjectsPage() {
   const router = useRouter();
-  const [user, setUser] = useState(null);
-  const [projects, setProjects] = useState([]);
-  const [contracts, setContracts] = useState([]);
-  const [proposals, setProposals] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [cached] = useState(() => readPageCache(PAGE_KEY));
+  const [user, setUser] = useState(cached?.user ?? null);
+  const [projects, setProjects] = useState(cached?.workspace?.projects || []);
+  const [contracts, setContracts] = useState(cached?.workspace?.contracts || []);
+  const [proposals, setProposals] = useState(cached?.workspace?.proposals || []);
+  const [loading, setLoading] = useState(!cached);
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState('id');
@@ -88,7 +92,7 @@ export default function ClientProjectsPage() {
   const [menu, setMenu] = useState(null); // { id, top, left }
 
   const loadProjects = useCallback(async () => {
-    setLoading(true);
+    if (!readPageCache(PAGE_KEY)) setLoading(true);
     try {
       const me = await api.auth.me();
       setUser(me);
@@ -97,6 +101,7 @@ export default function ClientProjectsPage() {
       setProjects(list);
       setContracts(ws?.contracts || []);
       setProposals(ws?.proposals || []);
+      writePageCache(PAGE_KEY, { user: me, workspace: ws });
       try {
         const ids = JSON.parse(localStorage.getItem(STAR_KEY) || '[]');
         if (Array.isArray(ids)) setStarred(ids);
@@ -264,11 +269,7 @@ export default function ClientProjectsPage() {
       </div>
 
       {loading ? (
-        <div className="space-y-2">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-16 rounded-lg bg-[#F5F7F8] animate-pulse" />
-          ))}
-        </div>
+        <SkeletonRegion label="Loading projects"><TableSkeleton rows={5} cols={5} /></SkeletonRegion>
       ) : projects.length === 0 ? (
         <div className="bg-white border border-gray-200/80 rounded-lg px-6">
           <EmptyProjectsState onPost={() => router.push('/client/projects/new')} />
@@ -504,7 +505,7 @@ export default function ClientProjectsPage() {
             {
               label: 'Discussion & Offers',
               Icon: MessageSquare,
-              onClick: () => router.push(`/client/projects/${menuProject.id}/discussion`),
+              onClick: () => router.push(`/client/messages?project_id=${menuProject.id}`),
             },
             {
               label: starred.includes(menuProject.id) ? 'Remove star' : 'Star project',

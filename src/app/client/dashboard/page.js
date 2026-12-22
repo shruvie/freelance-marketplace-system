@@ -1,9 +1,11 @@
 'use client';
+import { SkeletonRegion, DashboardSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
+import { readPageCache, writePageCache } from '@/lib/pageCache';
 import EmptyProjectsState from '@/components/EmptyProjectsState';
 import {
   BriefcaseIcon,
@@ -39,16 +41,19 @@ function StatusPill({ status }) {
   );
 }
 
+const PAGE_KEY = 'client:dashboard';
+
 export default function ClientDashboard() {
-  const [user, setUser] = useState(null);
-  const [workspace, setWorkspace] = useState(null);
-  const [structuredContracts, setStructuredContracts] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [cached] = useState(() => readPageCache(PAGE_KEY));
+  const [user, setUser] = useState(cached?.user ?? null);
+  const [workspace, setWorkspace] = useState(cached?.workspace ?? null);
+  const [structuredContracts, setStructuredContracts] = useState(cached?.contracts ?? []);
+  const [loading, setLoading] = useState(!cached);
   const router = useRouter();
   const [busyId, setBusyId] = useState(null);
 
   const loadData = useCallback(async (quiet = false) => {
-    if (!quiet) setLoading(true);
+    if (!quiet && !readPageCache(PAGE_KEY)) setLoading(true);
     try {
       const userData = await api.auth.me();
       setUser(userData);
@@ -56,8 +61,10 @@ export default function ClientDashboard() {
         api.clients.getWorkspace(userData.id),
         api.contracts.listMine().catch(() => []),
       ]);
+      const contractsList = Array.isArray(mine) ? mine : [];
       setWorkspace(ws);
-      setStructuredContracts(Array.isArray(mine) ? mine : []);
+      setStructuredContracts(contractsList);
+      writePageCache(PAGE_KEY, { user: userData, workspace: ws, contracts: contractsList });
     } catch (err) {
       console.error('Client dashboard load error:', err);
       if (err?.message !== 'Not authenticated') {
@@ -147,14 +154,7 @@ export default function ClientDashboard() {
 
   if (loading) {
     return (
-      <div className="space-y-6">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map(i => (
-            <div key={i} className="h-24 rounded-2xl bg-[#F5F7F8] border border-gray-200/80 animate-pulse" />
-          ))}
-        </div>
-        <div className="h-96 rounded-2xl bg-[#F5F7F8] border border-gray-200/80 animate-pulse" />
-      </div>
+      <SkeletonRegion label="Loading dashboard"><DashboardSkeleton /></SkeletonRegion>
     );
   }
 

@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, DetailSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
@@ -828,11 +829,7 @@ export default function ClientProjectDetailPage() {
 
   if (loading) {
     return (
-      <div className="space-y-5">
-        <div className="h-9 w-40 rounded-full bg-[#F5F7F8] animate-pulse" />
-        <div className="h-72 rounded-2xl bg-[#F5F7F8] border border-gray-200/80 animate-pulse" />
-        <div className="h-56 rounded-2xl bg-[#F5F7F8] border border-gray-200/80 animate-pulse" />
-      </div>
+      <SkeletonRegion label="Loading project"><DetailSkeleton /></SkeletonRegion>
     );
   }
 
@@ -1080,7 +1077,7 @@ export default function ClientProjectDetailPage() {
                   {project.skills.map((skill) => (
                     <span
                       key={skill}
-                      className="px-3 py-1 rounded-full bg-emerald-50/70 border border-emerald-200/60 text-emerald-700 text-[12px] font-medium"
+                      className="px-3 py-1 rounded-full bg-emerald-50/70 text-emerald-700 text-[12px] font-medium"
                     >
                       {skill}
                     </span>

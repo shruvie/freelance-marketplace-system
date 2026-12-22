@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, DetailSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
@@ -383,9 +384,7 @@ export default function ContractWorkspaceView({
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <Loader2 className="w-7 h-7 animate-spin text-emerald-600" />
-      </div>
+      <SkeletonRegion label="Loading contract"><DetailSkeleton /></SkeletonRegion>
     );
   }
 
@@ -410,7 +409,8 @@ export default function ContractWorkspaceView({
   const effectivePrefix = rolePrefix || viewerRole;
   const baseContractsHref = `/${effectivePrefix}/contracts`;
   const reviewHref = `${baseContractsHref}/${contract.id}/review`;
-  const discussionHref = `/${effectivePrefix}/projects/${contract.projectId}/discussion`;
+  const discussionPartnerId = isClient ? contract.freelancer?.id : contract.client?.id;
+  const discussionHref = `/${effectivePrefix}/messages?project_id=${contract.projectId}${discussionPartnerId ? `&partner_id=${discussionPartnerId}` : ''}`;
   const activeVersion = versions.find((v) => v.id === selectedVerId) || currentVersion || versions[0];
   const pendingAmendments = amendments.filter((a) => a.status === 'pending_acceptance');
 
