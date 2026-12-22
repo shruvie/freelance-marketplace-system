@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, ProfileSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, use } from 'react';
 import Link from 'next/link';
@@ -7,7 +8,6 @@ import {
   Building2,
   Globe,
   Lock,
-  Loader2,
   MapPin,
   ShieldCheck,
   Star,
@@ -43,10 +43,7 @@ export default function PublicClientProfilePage({ params }) {
   if (loading) {
     return (
       <div className="min-h-screen bg-white">
-        <div className="max-w-5xl mx-auto px-6 py-16 flex flex-col items-center justify-center space-y-3">
-          <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
-          <p className="text-sm font-medium text-gray-500">Loading client profile...</p>
-        </div>
+        <SkeletonRegion label="Loading profile" className="max-w-5xl mx-auto px-6 py-8"><ProfileSkeleton /></SkeletonRegion>
       </div>
     );
   }

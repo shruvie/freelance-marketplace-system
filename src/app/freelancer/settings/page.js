@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, FormSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -161,53 +162,12 @@ export default function SettingsPage() {
 
   if (loading) {
     return (
-      <div className="max-w-5xl mx-auto py-20 flex flex-col items-center justify-center space-y-3">
-        <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
-        <p className="text-sm font-medium text-gray-500">Loading your settings...</p>
-      </div>
+      <SkeletonRegion label="Loading settings"><FormSkeleton sections={3} /></SkeletonRegion>
     );
   }
 
   return (
-    <div className="max-w-5xl mx-auto pb-12 space-y-6">
-      {/* Header (client routes show the title in the top navbar) */}
-      {!isClient && (
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <Link
-            href={backHref}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-emerald-600 transition-colors mb-2"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" /> Back to Workspace
-          </Link>
-          <h1 className="text-2xl sm:text-3xl font-medium text-gray-900 tracking-tight">
-            Account Settings
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-500 font-medium mt-1">
-            Manage your public profile details, visibility preferences, and alerts
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          {!isClient && (
-            <Link
-              href="/freelancer/applications"
-              className="px-4 py-2.5 bg-[#F5F7F8] hover:bg-gray-200/70 text-gray-800 rounded-xl text-xs font-medium transition-colors inline-flex items-center gap-1.5"
-            >
-              <FileText className="w-3.5 h-3.5 text-emerald-600" />
-              My Applications
-            </Link>
-          )}
-          <Link
-            href={`/${isClient ? 'client' : 'freelancer'}/profile`}
-            className="px-4 py-2.5 bg-white border border-gray-200/80 hover:border-gray-300 text-gray-700 rounded-xl text-xs font-medium transition-colors"
-          >
-            View Profile
-          </Link>
-        </div>
-      </div>
-      )}
-
+    <div className="space-y-6 pb-8">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Navigation Card */}
         <div className="lg:col-span-3 bg-white border border-gray-200/80 rounded-2xl p-3 space-y-1">
@@ -233,15 +193,13 @@ export default function SettingsPage() {
               </button>
             );
           })}
-          {isClient && (
-            <Link
-              href="/client/profile"
-              className="w-full px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center gap-2.5 text-gray-600 hover:bg-[#F5F7F8] transition-colors"
-            >
-              <User className="w-4 h-4 shrink-0" />
-              View Profile
-            </Link>
-          )}
+          <Link
+            href={isClient ? '/client/profile' : '/freelancer/profile'}
+            className="w-full px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center gap-2.5 text-gray-600 hover:bg-[#F5F7F8] transition-colors"
+          >
+            <User className="w-4 h-4 shrink-0" />
+            View Profile
+          </Link>
         </div>
 
         {/* Right Form Card */}

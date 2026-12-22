@@ -271,17 +271,17 @@ export default function NotificationSidebar({
               {/* Notifications Feed */}
               <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#FAFAFB]">
                 {loading ? (
-                  <div className="space-y-3 p-2">
+                  <div className="space-y-3 p-2" role="status" aria-busy="true">
                     {[1, 2, 3, 4].map((i) => (
                       <div
                         key={i}
-                        className="bg-white rounded-2xl p-4 animate-pulse flex items-start gap-3"
+                        className="bg-white rounded-2xl p-4 flex items-start gap-3"
                       >
-                        <div className="w-9 h-9 rounded-full bg-gray-100 shrink-0" />
+                        <div className="w-9 h-9 rounded-full skeleton shrink-0" />
                         <div className="flex-1 space-y-2">
-                          <div className="h-3.5 bg-gray-100 rounded w-2/3" />
-                          <div className="h-3 bg-gray-100 rounded w-full" />
-                          <div className="h-3 bg-gray-100 rounded w-4/5" />
+                          <div className="h-3.5 skeleton rounded w-2/3" />
+                          <div className="h-3 skeleton rounded w-full" />
+                          <div className="h-3 skeleton rounded w-4/5" />
                         </div>
                       </div>
                     ))}
@@ -315,10 +315,24 @@ export default function NotificationSidebar({
                         onClick={() => {
                           if (!n.isRead) handleMarkAsRead(n.id);
                           if (n.linkUrl) {
-                            const target =
-                              n.linkUrl.startsWith('/projects/') || n.linkUrl.startsWith('/contracts/')
-                                ? `/${rolePrefix}${n.linkUrl}`
-                                : n.linkUrl;
+                            const discMatch = n.linkUrl.match(
+                              /^\/(?:(?:client|freelancer)\/)?projects\/(\d+)\/discussion(?:\?(.*))?$/
+                            );
+                            let target;
+                            if (discMatch) {
+                              const qs = new URLSearchParams(discMatch[2] || '');
+                              qs.set('project_id', discMatch[1]);
+                              if (qs.has('freelancer_id') && !qs.has('partner_id')) {
+                                qs.set('partner_id', qs.get('freelancer_id'));
+                                qs.delete('freelancer_id');
+                              }
+                              target = `/${rolePrefix}/messages?${qs.toString()}`;
+                            } else {
+                              target =
+                                n.linkUrl.startsWith('/projects/') || n.linkUrl.startsWith('/contracts/')
+                                  ? `/${rolePrefix}${n.linkUrl}`
+                                  : n.linkUrl;
+                            }
                             onClose();
                             router.push(target);
                           }

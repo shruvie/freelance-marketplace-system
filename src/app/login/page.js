@@ -30,11 +30,14 @@ export default function Login() {
         
         try {
           const userData = await api.auth.me();
-          if (userData.onboarding_status === 'COMPLETED') {
-            if (userData.role.toLowerCase() === 'client') {
+          const role = userData?.role?.toLowerCase();
+          if (userData.onboarding_status === 'COMPLETED' || role === 'admin') {
+            if (role === 'admin') {
+              window.location.href = '/admin';
+            } else if (role === 'client') {
               window.location.href = '/client/dashboard';
             } else {
-              window.location.href = '/freelancer/find-projects';
+              window.location.href = '/freelancer/dashboard';
             }
           } else {
             window.location.href = '/onboarding';
@@ -68,11 +71,14 @@ export default function Login() {
       
       try {
         const userData = await api.auth.me();
-        if (userData.onboarding_status === 'COMPLETED') {
-          if (userData.role.toLowerCase() === 'client') {
+        const role = userData?.role?.toLowerCase();
+        if (userData.onboarding_status === 'COMPLETED' || role === 'admin') {
+          if (role === 'admin') {
+            window.location.href = '/admin';
+          } else if (role === 'client') {
             window.location.href = '/client/dashboard';
           } else {
-            window.location.href = '/freelancer/find-projects';
+            window.location.href = '/freelancer/dashboard';
           }
         } else {
           window.location.href = '/onboarding';

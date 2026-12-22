@@ -1,383 +1,468 @@
 'use client';
+import { SkeletonRegion, ListRowsSkeleton } from '@/components/Skeleton';
 
-import { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import {
-  MessageSquare,
-  Search,
-  Send,
-  CheckCheck,
-  Loader2,
-  User,
-  FolderKanban,
-  ArrowUpRight,
-} from 'lucide-react';
+import { Suspense, useState, useEffect, useMemo, useRef } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { MessageSquare, Search, User } from 'lucide-react';
 import { api } from '@/lib/api';
-import Link from 'next/link';
-import toast from 'react-hot-toast';
+import { readPageCache, writePageCache } from '@/lib/pageCache';
+import DirectChat, { prefetchDirectChat } from '@/components/workflow/DirectChat';
 
-export default function MessagesPage() {
-  const [user, setUser] = useState(null);
-  const [conversations, setConversations] = useState([]);
-  const [projectDiscussions, setProjectDiscussions] = useState([]);
-  const [sidebarMode, setSidebarMode] = useState('chats'); // 'chats' | 'discussions'
-  const [activePartner, setActivePartner] = useState(null);
-  const [threadMessages, setThreadMessages] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingThread, setLoadingThread] = useState(false);
-  const [messageInput, setMessageInput] = useState('');
-  const [sending, setSending] = useState(false);
+const LIST_REFRESH_MS = 12000;
+const PAGE_KEY = 'messages:unified:list';
+
+const formatBadgeStatus = (raw) => {
+  if (!raw) return '';
+  return String(raw).replace(/_/g, ' ');
+};
+
+function MessagesContent() {
+  const searchParams = useSearchParams();
+  const targetProjectId = searchParams?.get('project_id') || null;
+  const targetPartnerId =
+    searchParams?.get('partner_id') || searchParams?.get('freelancer_id') || null;
+  const targetProposalId = searchParams?.get('proposal_id') || null;
+  const targetPanel = searchParams?.get('panel') || null;
+
+  const [cached] = useState(() => readPageCache(PAGE_KEY));
+  const [user, setUser] = useState(cached?.user ?? null);
+  const [conversations, setConversations] = useState(cached?.conversations ?? []);
+  const [projectDiscussions, setProjectDiscussions] = useState(cached?.discussions ?? []);
+  const [activeKey, setActiveKey] = useState(null);
+  const [fallbackTarget, setFallbackTarget] = useState(null);
+  const [chatOpenOnMobile, setChatOpenOnMobile] = useState(
+    Boolean(targetProjectId || targetPartnerId || targetProposalId)
+  );
+  const [loading, setLoading] = useState(!cached);
   const [searchQuery, setSearchQuery] = useState('');
-
-  const messagesEndRef = useRef(null);
+  const appliedQueryRef = useRef(null);
+  const querySig = `${targetProjectId || ''}:${targetPartnerId || ''}:${targetProposalId || ''}`;
 
   useEffect(() => {
+    let mounted = true;
     async function init() {
-      setLoading(true);
+      const hadSnapshot = Boolean(readPageCache(PAGE_KEY));
+      if (!hadSnapshot) setLoading(true);
       try {
         const me = await api.auth.me();
+        if (!mounted) return;
         setUser(me);
         if (me?.id) {
           const [convs, discList] = await Promise.all([
             api.messages.getConversations(me.id),
             api.discussions.listMine().catch(() => []),
           ]);
-          setConversations(convs || []);
-          setProjectDiscussions(Array.isArray(discList) ? discList : []);
-          if (convs?.length > 0) {
-            selectPartner(convs[0], me.id);
-          } else if (discList?.length > 0) {
-            setSidebarMode('discussions');
-          }
+          if (!mounted) return;
+          const convList = Array.isArray(convs) ? convs : [];
+          const discs = Array.isArray(discList) ? discList : [];
+          setConversations(convList);
+          setProjectDiscussions(discs);
+
+          writePageCache(PAGE_KEY, {
+            user: me,
+            conversations: convList,
+            discussions: discs,
+          });
+
+          // Silently pre-warm top threads & discussions so switching chats feels instant
+          const prefix = me.role?.toLowerCase() === 'client' ? 'client' : 'freelancer';
+          discs
+            .filter((d) => d.isShortlisted || d.offerId || d.contractId || d.conversationId)
+            .slice(0, 5)
+            .forEach((d) => {
+              const fId = prefix === 'client' ? d.partner?.id : me.id;
+              prefetchDirectChat(me.id, d.partner?.id, d.projectId, fId, d.proposalId);
+            });
+          convList.slice(0, 4).forEach((c) => {
+            prefetchDirectChat(me.id, c.partnerId);
+          });
         }
       } catch (err) {
         console.error(err);
       } finally {
-        setLoading(false);
+        if (mounted) setLoading(false);
       }
     }
     init();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [threadMessages]);
+    if (!user?.id) return;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      Promise.all([
+        api.messages.getConversations(user.id).catch(() => null),
+        api.discussions.listMine().catch(() => null),
+      ]).then(([convs, discs]) => {
+        if (Array.isArray(convs)) setConversations(convs);
+        if (Array.isArray(discs)) setProjectDiscussions(discs);
+      });
+    }, LIST_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [user?.id]);
 
-  const selectPartner = async (partner, currentUserId = user?.id) => {
-    if (!currentUserId || !partner) return;
-    setActivePartner(partner);
-    setLoadingThread(true);
-    try {
-      const msgs = await api.messages.getThread(currentUserId, partner.partnerId);
-      setThreadMessages(msgs || []);
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.partnerId === partner.partnerId ? { ...c, unreadCount: 0 } : c
+  const rolePrefix = user?.role?.toLowerCase() === 'client' ? 'client' : 'freelancer';
+
+  // Build unified chat list combining project discussions (shortlisted/offered/chatted/targeted) & direct-only chats
+  const unifiedItems = useMemo(() => {
+    const convByPartner = new Map();
+    for (const c of conversations) {
+      convByPartner.set(String(c.partnerId), c);
+    }
+
+    const items = [];
+    const seenKeys = new Set();
+    const projCountByPartner = new Map();
+
+    const activeDiscussions = projectDiscussions.filter((d) => {
+      const isTargeted =
+        (targetProjectId && String(d.projectId) === String(targetProjectId)) &&
+        (!targetPartnerId || String(d.partner?.id) === String(targetPartnerId)) &&
+        (!targetProposalId || String(d.proposalId) === String(targetProposalId));
+      return Boolean(
+        d.isShortlisted || d.offerId || d.contractId || d.conversationId || d.lastMessage || isTargeted
+      );
+    });
+
+    for (const d of activeDiscussions) {
+      const pid = d.partner?.id ? String(d.partner.id) : 'none';
+      projCountByPartner.set(pid, (projCountByPartner.get(pid) || 0) + 1);
+    }
+
+    const coveredPartners = new Set();
+    for (const d of activeDiscussions) {
+      const partnerId = d.partner?.id || null;
+      const partnerKey = partnerId ? String(partnerId) : null;
+      const key = `proj:${d.projectId}:${partnerKey || 'none'}:${d.proposalId || ''}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      if (partnerKey) coveredPartners.add(partnerKey);
+
+      const convMatch = partnerKey ? convByPartner.get(partnerKey) : null;
+      const isSingleProjWithPartner = partnerKey && projCountByPartner.get(partnerKey) === 1;
+
+      items.push({
+        itemKey: key,
+        partnerId,
+        partnerName: d.partner?.name || (rolePrefix === 'client' ? 'Freelancer' : 'Client'),
+        partnerTitle: d.partner?.title || '',
+        partnerAvatar: d.partner?.avatar || null,
+        partnerRole: d.partner?.role || (rolePrefix === 'client' ? 'freelancer' : 'client'),
+        projectId: d.projectId,
+        proposalId: d.proposalId || null,
+        projectTitle: d.projectTitle,
+        isShortlisted: Boolean(d.isShortlisted),
+        offerStatus: d.offerStatus || null,
+        contractStatus: d.contractStatus || null,
+        lastMessage:
+          d.lastMessage || (isSingleProjWithPartner ? convMatch?.lastMessage : null) || null,
+        lastMessageAt:
+          d.lastMessageAt || (isSingleProjWithPartner ? convMatch?.lastMessageAt : null) || null,
+        unreadCount: Math.max(
+          Number(d.unreadCount || 0),
+          isSingleProjWithPartner ? Number(convMatch?.unreadCount || 0) : 0
+        ),
+      });
+    }
+
+    for (const c of conversations) {
+      const partnerKey = String(c.partnerId);
+      if (coveredPartners.has(partnerKey)) continue;
+      items.push({
+        itemKey: `dir:${partnerKey}`,
+        partnerId: c.partnerId,
+        partnerName: c.partnerName,
+        partnerTitle: c.partnerTitle,
+        partnerAvatar: c.partnerAvatar || null,
+        partnerRole: c.partnerRole,
+        projectId: null,
+        proposalId: null,
+        projectTitle: null,
+        isShortlisted: false,
+        offerStatus: null,
+        contractStatus: null,
+        lastMessage: c.lastMessage || null,
+        lastMessageAt: c.lastMessageAt || null,
+        unreadCount: Number(c.unreadCount || 0),
+      });
+    }
+
+    return items;
+  }, [conversations, projectDiscussions, rolePrefix, targetProjectId, targetPartnerId, targetProposalId]);
+
+  // Apply URL deep-link query params once per navigation, without snapping back on list updates
+  useEffect(() => {
+    if (loading) return;
+    const hasQueryTarget = Boolean(targetProjectId || targetPartnerId || targetProposalId);
+
+    if (hasQueryTarget) {
+      if (appliedQueryRef.current === querySig) return;
+
+      const findMatch = () => {
+        if (targetProposalId) {
+          const m = unifiedItems.find((i) => String(i.proposalId) === String(targetProposalId));
+          if (m) return m;
+        }
+        if (targetProjectId && targetPartnerId) {
+          const m = unifiedItems.find(
+            (i) =>
+              String(i.projectId) === String(targetProjectId) &&
+              String(i.partnerId) === String(targetPartnerId)
+          );
+          if (m) return m;
+        }
+        if (targetProjectId) {
+          const m = unifiedItems.find((i) => String(i.projectId) === String(targetProjectId));
+          if (m) return m;
+        }
+        if (targetPartnerId) {
+          const m = unifiedItems.find((i) => String(i.partnerId) === String(targetPartnerId));
+          if (m) return m;
+        }
+        return null;
+      };
+
+      appliedQueryRef.current = querySig;
+      const match = findMatch();
+      if (match) {
+        setFallbackTarget(null);
+        setActiveKey(match.itemKey);
+        setChatOpenOnMobile(true);
+        return;
+      }
+
+      // URL targets a project or partner not yet in list (e.g. client opened a project with 0 shortlisted yet)
+      const pidNum = targetPartnerId ? Number(targetPartnerId) : null;
+      const projNum = targetProjectId ? Number(targetProjectId) : null;
+      const propNum = targetProposalId ? Number(targetProposalId) : null;
+      const syntheticKey = `target:${projNum || ''}:${pidNum || ''}:${propNum || ''}`;
+      setFallbackTarget({
+        itemKey: syntheticKey,
+        partnerId: pidNum,
+        partnerName: rolePrefix === 'client' ? 'Freelancer' : 'Client',
+        partnerTitle: '',
+        partnerAvatar: null,
+        partnerRole: rolePrefix === 'client' ? 'freelancer' : 'client',
+        projectId: projNum,
+        proposalId: propNum,
+        projectTitle: null,
+        isShortlisted: false,
+        offerStatus: null,
+        contractStatus: null,
+      });
+      setActiveKey(syntheticKey);
+      setChatOpenOnMobile(true);
+      return;
+    }
+
+    appliedQueryRef.current = null;
+    setFallbackTarget(null);
+    setActiveKey((prev) => {
+      if (prev && unifiedItems.some((i) => i.itemKey === prev)) return prev;
+      return unifiedItems[0]?.itemKey || null;
+    });
+  }, [
+    loading,
+    unifiedItems,
+    querySig,
+    targetProjectId,
+    targetPartnerId,
+    targetProposalId,
+    rolePrefix,
+  ]);
+
+  const activeItem =
+    unifiedItems.find((i) => i.itemKey === activeKey) ||
+    (fallbackTarget && fallbackTarget.itemKey === activeKey ? fallbackTarget : null) ||
+    null;
+
+  const selectItem = (item) => {
+    appliedQueryRef.current = querySig;
+    if (typeof window !== 'undefined' && window.location.search) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    setFallbackTarget(null);
+    setActiveKey(item.itemKey);
+    setChatOpenOnMobile(true);
+    setConversations((prev) =>
+      prev.map((c) => (c.partnerId === item.partnerId ? { ...c, unreadCount: 0 } : c))
+    );
+    setProjectDiscussions((prev) =>
+      prev.map((d) =>
+        d.projectId === item.projectId && d.partner?.id === item.partnerId
+          ? { ...d, unreadCount: 0 }
+          : d
+      )
+    );
+  };
+
+  const handleSent = (saved, sentProjectId) => {
+    if (!activeItem) return;
+    setConversations((prev) => [
+      {
+        partnerId: activeItem.partnerId,
+        partnerName: activeItem.partnerName,
+        partnerTitle: activeItem.partnerTitle,
+        partnerAvatar: activeItem.partnerAvatar,
+        partnerRole: activeItem.partnerRole,
+        lastMessage: saved.message,
+        lastMessageAt: saved.createdAt,
+        lastSenderId: user?.id,
+        unreadCount: 0,
+      },
+      ...prev.filter((c) => c.partnerId !== activeItem.partnerId),
+    ]);
+    if (sentProjectId) {
+      setProjectDiscussions((prev) =>
+        prev.map((d) =>
+          Number(d.projectId) === Number(sentProjectId) &&
+          Number(d.partner?.id) === Number(activeItem.partnerId)
+            ? { ...d, lastMessage: saved.message, lastMessageAt: saved.createdAt, unreadCount: 0 }
+            : d
         )
       );
-    } catch (err) {
-      toast.error('Failed to load conversation');
-    } finally {
-      setLoadingThread(false);
     }
   };
 
-  const handleSend = async (e) => {
-    e.preventDefault();
-    const text = messageInput.trim();
-    if (!text || !activePartner || !user?.id || sending) return;
-
-    setMessageInput('');
-    setSending(true);
-    const tempId = `temp-${Date.now()}`;
-    setThreadMessages((prev) => [
-      ...prev,
-      {
-        id: tempId,
-        senderId: user.id,
-        receiverId: activePartner.partnerId,
-        message: text,
-        isRead: false,
-        createdAt: new Date().toISOString(),
-      },
-    ]);
-
-    try {
-      const saved = await api.messages.send(user.id, activePartner.partnerId, text);
-      setThreadMessages((prev) => prev.map((m) => (m.id === tempId ? saved : m)));
-      setConversations((prev) => {
-        const rest = prev.filter((c) => c.partnerId !== activePartner.partnerId);
-        return [
-          {
-            ...activePartner,
-            lastMessage: text,
-            lastMessageAt: saved.createdAt,
-            lastSenderId: user.id,
-            unreadCount: 0,
-          },
-          ...rest,
-        ];
-      });
-    } catch (err) {
-      toast.error(err.message || 'Could not send message');
-      setThreadMessages((prev) => prev.filter((m) => m.id !== tempId));
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const filteredConversations = conversations.filter((c) => {
-    const q = searchQuery.toLowerCase();
+  const filteredItems = unifiedItems.filter((item) => {
+    const q = searchQuery.trim().toLowerCase();
     return (
       !q ||
-      c.partnerName?.toLowerCase().includes(q) ||
-      c.partnerTitle?.toLowerCase().includes(q) ||
-      c.lastMessage?.toLowerCase().includes(q)
+      item.partnerName?.toLowerCase().includes(q) ||
+      item.projectTitle?.toLowerCase().includes(q) ||
+      item.partnerTitle?.toLowerCase().includes(q) ||
+      item.lastMessage?.toLowerCase().includes(q)
     );
   });
 
-  const renderAvatar = (person, size = 'w-10 h-10') => {
-    if (person?.partnerAvatar) {
-      return (
-        <img
-          src={person.partnerAvatar}
-          alt={person.partnerName}
-          className={`${size} rounded-full object-cover bg-gray-100 shrink-0`}
-        />
-      );
-    }
-    return (
-      <div
-        className={`${size} rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-sm font-medium shrink-0`}
-      >
-        {person?.partnerName?.charAt(0)?.toUpperCase() || <User className="w-4 h-4" />}
-      </div>
-    );
-  };
-
   return (
-    <div className="bg-white rounded-2xl overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-140px)] min-h-[540px]">
-      {/* Left Conversation List */}
-      <div className="md:col-span-4 border-r border-gray-100 flex flex-col h-full">
-        <div className="p-3 border-b border-gray-100 space-y-2.5">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#F5F7F8]">
-            <button
-              type="button"
-              onClick={() => setSidebarMode('chats')}
-              className={`py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                sidebarMode === 'chats' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500 hover:text-gray-800'
-              }`}
-            >
-              Direct Chats ({conversations.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarMode('discussions')}
-              className={`py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                sidebarMode === 'discussions' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-500 hover:text-gray-800'
-              }`}
-            >
-              Projects ({projectDiscussions.length})
-            </button>
+    <div className="pb-2 h-full min-h-0 flex-1 flex flex-col overflow-hidden">
+      <div className="bg-white flex-1 min-h-0 h-full flex flex-col md:flex-row gap-6 overflow-hidden">
+        {/* Column 1: List of Chats */}
+        <aside
+          className={`w-full md:w-[295px] xl:w-[320px] shrink-0 flex flex-col min-h-0 h-full md:pr-3 md:border-r border-gray-100 bg-white overflow-hidden ${
+            chatOpenOnMobile ? 'hidden md:flex' : 'flex'
+          }`}
+        >
+          <div className="pb-3 bg-white shrink-0">
+            <div className="relative">
+              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search chats..."
+                className="w-full bg-[#F5F7F8] rounded-xl pl-9 pr-3 py-2 text-xs font-medium text-gray-800 placeholder-gray-400 outline-none focus:bg-white focus:ring-1 focus:ring-emerald-500 transition-all"
+              />
+            </div>
           </div>
-          <div className="relative">
-            <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={sidebarMode === 'chats' ? 'Search chats...' : 'Search project discussions...'}
-              className="w-full bg-[#F5F7F8] rounded-xl pl-10 pr-3 py-2 text-xs font-medium text-gray-800 placeholder-gray-400 outline-none focus:bg-white focus:ring-1 focus:ring-emerald-500 transition-all"
-            />
-          </div>
-        </div>
 
-        <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
-          {loading ? (
-            <div className="py-12 flex justify-center">
-              <Loader2 className="w-6 h-6 text-emerald-500 animate-spin" />
-            </div>
-          ) : sidebarMode === 'discussions' ? (
-            (() => {
-              const rolePrefix = user?.role?.toLowerCase() === 'client' ? 'client' : 'freelancer';
-              const q = searchQuery.toLowerCase();
-              const filteredDisc = projectDiscussions.filter(
-                (d) =>
-                  !q ||
-                  d.projectTitle?.toLowerCase().includes(q) ||
-                  d.partner?.name?.toLowerCase().includes(q)
-              );
-              if (filteredDisc.length === 0) {
+          <div className="flex-1 min-h-0 overflow-y-auto p-1 space-y-1 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+            {loading ? (
+              <SkeletonRegion label="Loading conversations"><ListRowsSkeleton count={6} /></SkeletonRegion>
+            ) : filteredItems.length === 0 ? (
+              <div className="py-16 text-center text-xs text-gray-400 font-medium">
+                No conversations found.
+              </div>
+            ) : (
+              filteredItems.map((item) => {
+                const active = activeItem?.itemKey === item.itemKey;
+                const badgeLabel = item.offerStatus || item.contractStatus;
                 return (
-                  <div className="py-16 text-center text-xs text-gray-400 font-medium">
-                    No project discussion workspaces yet.
-                  </div>
-                );
-              }
-              return filteredDisc.map((d) => (
-                <Link
-                  key={`${d.projectId}-${d.proposalId}`}
-                  href={`/${rolePrefix}/projects/${d.projectId}/discussion?proposal_id=${d.proposalId}${
-                    d.partner?.id && rolePrefix === 'client' ? `&freelancer_id=${d.partner.id}` : ''
-                  }`}
-                  className="block p-3 rounded-xl hover:bg-[#F5F7F8] border border-transparent hover:border-gray-200/70 transition-all space-y-1.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-semibold text-gray-900 line-clamp-1">
-                      {d.projectTitle}
+                  <button
+                    key={item.itemKey}
+                    type="button"
+                    onClick={() => selectItem(item)}
+                    className={`w-full text-left p-3 rounded-xl flex items-start gap-3 transition-colors cursor-pointer ${
+                      active ? 'bg-[#F5F7F8]' : 'hover:bg-[#FAFAFB]'
+                    }`}
+                  >
+                    <span className="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center overflow-hidden shrink-0">
+                      {item.partnerAvatar ? (
+                        <img src={item.partnerAvatar} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        <User className="w-4 h-4 text-gray-500" />
+                      )}
                     </span>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  </div>
-                  <p className="text-[11px] text-gray-600 truncate">
-                    {d.partner?.name} · {d.proposalStatus}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {d.isShortlisted && (
-                      <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-medium">
-                        Shortlisted
-                      </span>
-                    )}
-                    {d.offerStatus && (
-                      <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 text-[10px] font-medium">
-                        Offer: {d.offerStatus.replace(/_/g, ' ')}
-                      </span>
-                    )}
-                    {d.contractStatus && (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-medium">
-                        Contract: {d.contractStatus.replace(/_/g, ' ')}
-                      </span>
-                    )}
-                  </div>
-                </Link>
-              ));
-            })()
-          ) : filteredConversations.length === 0 ? (
-            <div className="py-16 text-center text-xs text-gray-400 font-medium">
-              No conversations found.
-            </div>
-          ) : (
-            filteredConversations.map((conv) => {
-              const active = activePartner?.partnerId === conv.partnerId;
-              return (
-                <button
-                  key={conv.partnerId}
-                  onClick={() => selectPartner(conv)}
-                  className={`w-full p-3 rounded-xl flex items-start gap-3 text-left transition-all cursor-pointer ${
-                    active ? 'bg-emerald-50/70' : 'hover:bg-[#F5F7F8]'
-                  }`}
-                >
-                  {renderAvatar(conv)}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-sm font-medium text-gray-900 truncate">
-                        {conv.partnerName}
-                      </h4>
-                      {conv.unreadCount > 0 && (
-                        <span className="px-1.5 py-0.5 bg-emerald-600 text-white text-[10px] rounded-full">
-                          {conv.unreadCount}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-medium text-gray-900 truncate">
+                          {item.partnerName}
                         </span>
+                        {item.unreadCount > 0 && !active && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-medium shrink-0">
+                            {item.unreadCount}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11.5px] text-gray-500 truncate">
+                        {item.projectTitle || item.partnerTitle}
+                      </p>
+                      {badgeLabel && (
+                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                          <span className="px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-700 text-[10px] font-medium capitalize">
+                            {formatBadgeStatus(badgeLabel)}
+                          </span>
+                        </div>
+                      )}
+                      {item.lastMessage && (
+                        <p className="text-[11px] text-gray-400 truncate mt-1">{item.lastMessage}</p>
                       )}
                     </div>
-                    <p className="text-[11px] text-emerald-600 font-medium truncate">
-                      {conv.partnerTitle}
-                    </p>
-                    <p className="text-xs text-gray-500 truncate mt-0.5">{conv.lastMessage}</p>
-                  </div>
-                </button>
-              );
-            })
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </aside>
+
+        {/* Columns 2 + 3: Active Chat Thread + Inline Project Details */}
+        <div
+          className={`flex-1 md:flex flex-col min-h-0 min-w-0 h-full overflow-hidden ${
+            chatOpenOnMobile ? 'flex' : 'hidden'
+          }`}
+        >
+          {activeItem && user && !loading ? (
+            <DirectChat
+              key={`${activeItem.itemKey}:${targetPanel || ''}`}
+              className="h-full min-h-0 flex-1"
+              user={user}
+              partner={activeItem}
+              sharedProjects={
+                activeItem.partnerId
+                  ? projectDiscussions.filter((d) => String(d.partner?.id) === String(activeItem.partnerId))
+                  : []
+              }
+              rolePrefix={rolePrefix}
+              initialPanel={targetPanel}
+              onBack={() => setChatOpenOnMobile(false)}
+              onSent={handleSent}
+            />
+          ) : (
+            <div className="h-full flex flex-col items-center justify-center text-gray-500 p-8">
+              <MessageSquare className="w-10 h-10 mb-2 text-gray-300" />
+              <p className="text-sm font-medium">Select a conversation to start messaging</p>
+            </div>
           )}
         </div>
       </div>
-
-      {/* Right Chat Thread */}
-      <div className="md:col-span-8 flex flex-col h-full bg-[#FAFAFB]">
-        {activePartner ? (
-          <>
-            <div className="px-6 py-4 bg-white border-b border-gray-100 flex items-center gap-3">
-              {renderAvatar(activePartner)}
-              <div>
-                <h2 className="text-sm font-medium text-gray-900">{activePartner.partnerName}</h2>
-                <p className="text-xs text-emerald-600 font-medium">{activePartner.partnerTitle}</p>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-6 space-y-3">
-              {loadingThread ? (
-                <div className="h-full flex items-center justify-center">
-                  <Loader2 className="w-6 h-6 text-emerald-500 animate-spin" />
-                </div>
-              ) : (
-                <AnimatePresence initial={false}>
-                  {threadMessages.map((m) => {
-                    const isMe = m.senderId === user?.id;
-                    return (
-                      <motion.div
-                        key={m.id}
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
-                      >
-                        <div
-                          className={`max-w-[70%] px-4 py-2.5 text-sm leading-relaxed ${
-                            isMe
-                              ? 'bg-emerald-600 text-white rounded-2xl rounded-br-sm'
-                              : 'bg-white text-gray-800 rounded-2xl rounded-bl-sm'
-                          }`}
-                        >
-                          {m.message}
-                        </div>
-                        <div className="flex items-center gap-1 mt-1 px-1">
-                          <span className="text-[10px] text-gray-400">
-                            {new Date(m.createdAt).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                          {isMe && (
-                            <CheckCheck
-                              className={`w-3 h-3 ${
-                                m.isRead ? 'text-emerald-600' : 'text-gray-300'
-                              }`}
-                            />
-                          )}
-                        </div>
-                      </motion.div>
-                    );
-                  })}
-                </AnimatePresence>
-              )}
-              <div ref={messagesEndRef} />
-            </div>
-
-            <form
-              onSubmit={handleSend}
-              className="p-4 bg-white border-t border-gray-100 flex items-center gap-3"
-            >
-              <input
-                type="text"
-                value={messageInput}
-                onChange={(e) => setMessageInput(e.target.value)}
-                placeholder={`Write a message to ${activePartner.partnerName}...`}
-                className="flex-1 bg-[#F5F7F8] focus:bg-white rounded-full px-5 py-2.5 text-sm font-medium text-gray-800 placeholder-gray-400 outline-none focus:ring-1 focus:ring-emerald-500 transition-all"
-              />
-              <motion.button
-                whileTap={{ scale: 0.94 }}
-                type="submit"
-                disabled={!messageInput.trim() || sending}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white rounded-full text-sm font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Send className="w-4 h-4" /> Send
-              </motion.button>
-            </form>
-          </>
-        ) : (
-          <div className="h-full flex flex-col items-center justify-center text-gray-400 p-8">
-            <MessageSquare className="w-10 h-10 mb-2 text-gray-300" />
-            <p className="text-sm font-medium">Select a conversation to start messaging</p>
-          </div>
-        )}
-      </div>
     </div>
+  );
+}
+
+export default function MessagesPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="p-4">
+          <SkeletonRegion label="Loading messages"><ListRowsSkeleton count={6} /></SkeletonRegion>
+        </div>
+      }
+    >
+      <MessagesContent />
+    </Suspense>
   );
 }

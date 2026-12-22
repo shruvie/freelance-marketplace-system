@@ -1,4 +1,5 @@
 'use client';
+import { Skeleton, SkeletonRegion, ChatThreadSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -486,7 +487,7 @@ export default function FullAiChatPage() {
         {loadingConversations ? (
           <div className="space-y-2 pt-2">
             {[1, 2, 3].map((i) => (
-              <div key={i} className="h-11 bg-white/80 rounded-xl animate-pulse" />
+              <Skeleton key={i} className="h-11 rounded-xl" />
             ))}
           </div>
         ) : conversations.length === 0 ? (
@@ -620,10 +621,7 @@ export default function FullAiChatPage() {
           <div className="flex-1 overflow-y-auto flex flex-col">
             <div className={`max-w-3xl w-full mx-auto px-6 py-8 space-y-6 ${messages.length === 0 && !loadingThread ? 'my-auto' : ''}`}>
               {loadingThread ? (
-                <div className="py-20 flex flex-col items-center justify-center space-y-3">
-                  <Loader2 className="w-7 h-7 text-emerald-600 animate-spin" />
-                  <p className="text-xs font-medium text-gray-500">Loading conversation...</p>
-                </div>
+                <SkeletonRegion label="Loading conversation"><ChatThreadSkeleton /></SkeletonRegion>
               ) : messages.length === 0 ? (
                 <motion.div
                   initial={{ opacity: 0, y: 14 }}

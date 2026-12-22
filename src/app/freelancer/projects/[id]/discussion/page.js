@@ -1,26 +1,32 @@
 'use client';
 
-import { Suspense, use } from 'react';
-import { useSearchParams } from 'next/navigation';
-import ProjectDiscussionWorkspace from '@/components/workflow/ProjectDiscussionWorkspace';
+import { Suspense, use, useEffect } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 
-function FreelancerDiscussionContent({ projectId }) {
+function RedirectDiscussion({ projectId }) {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  return (
-    <ProjectDiscussionWorkspace
-      projectId={projectId}
-      initialProposalId={searchParams?.get('proposal_id') || null}
-      initialFreelancerId={searchParams?.get('freelancer_id') || null}
-      rolePrefix="freelancer"
-    />
-  );
+
+  useEffect(() => {
+    const qs = new URLSearchParams();
+    if (projectId) qs.set('project_id', String(projectId));
+    const proposalId = searchParams?.get('proposal_id');
+    const freelancerId = searchParams?.get('freelancer_id') || searchParams?.get('partner_id');
+    const panel = searchParams?.get('panel');
+    if (proposalId) qs.set('proposal_id', proposalId);
+    if (freelancerId) qs.set('partner_id', freelancerId);
+    if (panel) qs.set('panel', panel);
+    router.replace(`/freelancer/messages?${qs.toString()}`);
+  }, [projectId, router, searchParams]);
+
+  return null;
 }
 
 export default function FreelancerProjectDiscussionPage({ params }) {
   const resolved = use(params);
   return (
-    <Suspense fallback={<div className="p-10 text-center text-sm text-gray-500">Loading discussion...</div>}>
-      <FreelancerDiscussionContent projectId={resolved?.id} />
+    <Suspense fallback={null}>
+      <RedirectDiscussion projectId={resolved?.id} />
     </Suspense>
   );
 }

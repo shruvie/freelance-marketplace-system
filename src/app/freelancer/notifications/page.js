@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, CardListSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -12,7 +13,6 @@ import {
   Clock, 
   Check, 
   Briefcase, 
-  Loader2,
   Trash2
 } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -22,8 +22,11 @@ import toast from 'react-hot-toast';
 import UnderlineTabs from '@/components/UnderlineTabs';
 
 export default function NotificationsPage() {
-  // On client routes the page title lives in the top navbar.
-  const isClientRoute = usePathname()?.startsWith('/client') ?? false;
+  // On shell workspace routes the page title lives in the top navbar.
+  const pathname = usePathname();
+  const isShellRoute = Boolean(
+    pathname?.startsWith('/client') || pathname?.startsWith('/freelancer') || pathname?.startsWith('/admin')
+  );
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('all'); // 'all' | 'unread'
@@ -154,10 +157,10 @@ export default function NotificationsPage() {
   };
 
   return (
-    <div className={`max-w-4xl mx-auto space-y-6 ${isClientRoute ? 'pb-8' : 'py-8'}`}>
+    <div className={`space-y-6 ${isShellRoute ? 'pb-8' : 'max-w-4xl mx-auto py-8'}`}>
 
       {/* Header */}
-      {!isClientRoute && (
+      {!isShellRoute && (
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
@@ -195,7 +198,7 @@ export default function NotificationsPage() {
             { value: 'unread', label: `Unread (${unreadCount})` },
           ]}
         />
-        {isClientRoute && unreadCount > 0 && (
+        {isShellRoute && unreadCount > 0 && (
           <button
             onClick={handleMarkAllAsRead}
             className="ml-auto mb-2 px-4 py-1.5 border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-full text-xs font-medium transition-colors flex items-center gap-1.5"
@@ -208,10 +211,7 @@ export default function NotificationsPage() {
       {/* Notifications List */}
       <div className="space-y-3">
         {loading ? (
-          <div className="py-20 flex flex-col items-center justify-center space-y-3">
-            <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
-            <p className="text-sm font-medium text-gray-500">Fetching notifications from database...</p>
-          </div>
+          <SkeletonRegion label="Loading notifications"><CardListSkeleton count={4} lines={1} footer={false} /></SkeletonRegion>
         ) : filteredNotifications.length === 0 ? (
           <div className="bg-white rounded-2xl p-12 text-center text-gray-500 border border-gray-100">
             <Bell className="w-10 h-10 text-gray-300 mx-auto mb-3" />

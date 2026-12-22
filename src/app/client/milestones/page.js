@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, CardListSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
@@ -79,9 +80,7 @@ export default function ClientMilestonesPage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8 space-y-3">
           {loading ? (
-            [1, 2, 3].map((i) => (
-              <div key={i} className="h-28 rounded-2xl bg-[#F5F7F8] border border-gray-200/80 animate-pulse" />
-            ))
+            <SkeletonRegion label="Loading milestones"><CardListSkeleton count={3} lines={1} /></SkeletonRegion>
           ) : milestones.length === 0 ? (
             <div className="bg-white border border-gray-200/80 rounded-2xl p-12 text-center space-y-2">
               <div className="w-11 h-11 rounded-full bg-[#F5F7F8] border border-gray-200/80 flex items-center justify-center mx-auto">

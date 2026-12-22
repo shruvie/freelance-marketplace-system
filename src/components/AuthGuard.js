@@ -1,20 +1,62 @@
 'use client';
+import { WorkspaceShellSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import toast from 'react-hot-toast';
 
+// Last user this tab verified, bound to the token it was verified with.
+// Only written from the effect below (never during SSR/hydration), so a guard
+// that remounts on a client-side navigation (e.g. /ai -> /client/projects) can
+// render its children at once instead of a full-screen "Verifying session..."
+// spinner. The effect still re-verifies on every mount; the backend enforces
+// auth on every API call regardless.
+let lastVerified = null; // { tokenKey, user }
+
+function currentTokenKey() {
+  if (typeof window === 'undefined') return null;
+  const token = localStorage.getItem('token');
+  return token ? token.slice(-24) : null;
+}
+
+// Returns null when the user may see the page, otherwise the path to send them to.
+function resolveRedirect(user, allowedRole, requireOnboarding) {
+  if (requireOnboarding) {
+    const isExplicitlyCompleted = user.onboarding_status === 'COMPLETED';
+    const hasExistingProfile = user.role?.toLowerCase() === 'client'
+      ? !!((user.profile?.company_name || user.profile?.client_type) && user.profile?.location)
+      : !!(user.profile?.title || (user.profile?.skills && user.profile.skills.length > 0));
+
+    if (!isExplicitlyCompleted && !hasExistingProfile) return '/onboarding';
+  }
+
+  const normalizedRole = user.role?.toLowerCase();
+  if (
+    allowedRole &&
+    normalizedRole &&
+    normalizedRole !== 'admin' &&
+    normalizedRole !== allowedRole.toLowerCase()
+  ) {
+    return normalizedRole === 'client' ? '/client/dashboard' : '/freelancer/dashboard';
+  }
+  return null;
+}
+
+function isKnownAuthorized(allowedRole, requireOnboarding) {
+  if (!lastVerified) return false;
+  if (lastVerified.tokenKey !== currentTokenKey()) return false;
+  return resolveRedirect(lastVerified.user, allowedRole, requireOnboarding) === null;
+}
+
 export default function AuthGuard({ children, allowedRole, requireOnboarding = true }) {
-  const [authorized, setAuthorized] = useState(false);
-  const [checking, setChecking] = useState(true);
-  const router = useRouter();
+  const [authorized, setAuthorized] = useState(() => isKnownAuthorized(allowedRole, requireOnboarding));
 
   useEffect(() => {
     let mounted = true;
 
     const onAuthExpired = () => {
       if (!mounted) return;
+      lastVerified = null;
       localStorage.removeItem('token');
       localStorage.removeItem('refresh_token');
       api.auth.clearCache?.();
@@ -26,6 +68,7 @@ export default function AuthGuard({ children, allowedRole, requireOnboarding = t
     async function checkAuth() {
       const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
       if (!token) {
+        lastVerified = null;
         if (mounted) {
           window.location.href = '/login';
         }
@@ -36,32 +79,18 @@ export default function AuthGuard({ children, allowedRole, requireOnboarding = t
         const user = await api.auth.me();
         if (!mounted) return;
 
-        // Check if onboarding is required and completed
-        if (requireOnboarding) {
-          const isExplicitlyCompleted = user.onboarding_status === 'COMPLETED';
-          const hasExistingProfile = user.role?.toLowerCase() === 'client'
-            ? !!((user.profile?.company_name || user.profile?.client_type) && user.profile?.location)
-            : !!(user.profile?.title || (user.profile?.skills && user.profile.skills.length > 0));
-
-          if (!isExplicitlyCompleted && !hasExistingProfile) {
-            window.location.href = '/onboarding';
-            return;
-          }
-        }
-
-        // Check role authorization if specified
-        if (allowedRole && user.role && user.role.toLowerCase() !== allowedRole.toLowerCase()) {
-          const dest = user.role.toLowerCase() === 'client' 
-            ? '/client/dashboard'
-            : '/freelancer/find-projects';
-          window.location.href = dest;
+        const redirect = resolveRedirect(user, allowedRole, requireOnboarding);
+        if (redirect) {
+          window.location.href = redirect;
           return;
         }
 
+        // me() may have refreshed the token, so read the key after it resolves.
+        lastVerified = { tokenKey: currentTokenKey(), user };
         setAuthorized(true);
-        setChecking(false);
       } catch (err) {
         if (!mounted) return;
+        lastVerified = null;
         localStorage.removeItem('token');
         localStorage.removeItem('refresh_token');
         api.auth.clearCache?.();
@@ -77,17 +106,10 @@ export default function AuthGuard({ children, allowedRole, requireOnboarding = t
     };
   }, [allowedRole, requireOnboarding]);
 
-  if (checking || !authorized) {
-    return (
-      <div className="min-h-screen w-full flex items-center justify-center bg-white">
-        <div className="flex flex-col items-center space-y-4">
-          <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-sm font-medium text-gray-500">Verifying session...</p>
-        </div>
-      </div>
-    );
+  if (!authorized) {
+    // Role layouts (with allowedRole) render the sidebar shell; standalone pages don't.
+    return <WorkspaceShellSkeleton withSidebar={Boolean(allowedRole)} />;
   }
 
   return children;
 }
-

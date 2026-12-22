@@ -1,16 +1,20 @@
 'use client';
+import { SkeletonRegion, CardListSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, CheckCircle2, Loader2 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ArrowUpRight, CheckCircle2, Flag } from 'lucide-react';
 import { api } from '@/lib/api';
 import StatusBadge from '@/components/workflow/StatusBadge';
+import UnderlineTabs from '@/components/UnderlineTabs';
 import toast from 'react-hot-toast';
 
 const formatDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 
 export default function FreelancerMilestonesPage() {
+  const router = useRouter();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -48,32 +52,65 @@ export default function FreelancerMilestonesPage() {
     loadAll();
   }, [loadAll]);
 
+  const approvedCount = items.filter((m) => ['approved', 'completed'].includes(m.status)).length;
+  const submittedCount = items.filter((m) => m.status === 'submitted').length;
+
   return (
-    <div className="max-w-5xl mx-auto py-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-medium text-gray-900 tracking-tight">Contract Milestones</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Submit deliverables and track approval status independently from external payment confirmation
-          </p>
-        </div>
+    <div className="space-y-6 pb-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-200/80 pb-1">
+        <UnderlineTabs
+          layoutId="freelancer-contracts-nav"
+          value="milestones"
+          onChange={(val) => {
+            if (val === 'contracts') router.push('/freelancer/contracts');
+          }}
+          tabs={[
+            { value: 'contracts', label: 'All Contracts' },
+            { value: 'milestones', label: `Milestones & Deliverables (${items.length})` },
+          ]}
+        />
         <Link
           href="/freelancer/contracts"
-          className="px-4 py-2 rounded-xl border border-gray-200 hover:bg-gray-50 text-xs font-medium text-gray-700"
+          className="mb-1.5 px-4 py-1.5 rounded-full border border-gray-200/80 hover:bg-[#F5F7F8] text-[12.5px] font-medium text-gray-700"
         >
           Back to Contracts
         </Link>
       </div>
 
-      {loading ? (
-        <div className="py-16 flex justify-center">
-          <Loader2 className="w-7 h-7 animate-spin text-emerald-600" />
+      {/* Real Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white border border-gray-200/80 rounded-2xl p-5">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[12.5px] font-medium text-gray-500">Total Milestones</span>
+            <Flag className="w-4 h-4 text-emerald-600" />
+          </div>
+          <p className="text-[24px] font-medium text-gray-900">{items.length}</p>
         </div>
+        <div className="bg-white border border-gray-200/80 rounded-2xl p-5">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[12.5px] font-medium text-gray-500">Awaiting Client Review</span>
+            <CheckCircle2 className="w-4 h-4 text-amber-600" />
+          </div>
+          <p className="text-[24px] font-medium text-gray-900">{submittedCount}</p>
+        </div>
+        <div className="bg-white border border-gray-200/80 rounded-2xl p-5">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[12.5px] font-medium text-gray-500">Approved Deliverables</span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          </div>
+          <p className="text-[24px] font-medium text-gray-900">{approvedCount}</p>
+        </div>
+      </div>
+
+      {loading ? (
+        <SkeletonRegion label="Loading milestones"><CardListSkeleton count={3} lines={1} /></SkeletonRegion>
       ) : items.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-gray-200/80 p-12 text-center space-y-3">
-          <CheckCircle2 className="w-10 h-10 text-gray-300 mx-auto" />
-          <p className="text-sm font-medium text-gray-900">No active contract milestones yet</p>
-          <p className="text-xs text-gray-500">
+        <div className="bg-white rounded-2xl border border-gray-200/80 p-12 text-center space-y-2">
+          <div className="w-11 h-11 rounded-full bg-[#F5F7F8] border border-gray-200/80 flex items-center justify-center mx-auto">
+            <Flag className="w-5 h-5 text-gray-500" />
+          </div>
+          <p className="text-[15px] font-medium text-gray-900">No active contract milestones yet</p>
+          <p className="text-[13px] text-gray-500">
             Milestones appear once you and a client both accept the same contract version.
           </p>
         </div>
@@ -82,24 +119,24 @@ export default function FreelancerMilestonesPage() {
           {items.map((m) => (
             <div
               key={m.id}
-              className="bg-white rounded-2xl border border-gray-200/80 p-5 flex flex-wrap items-center justify-between gap-4"
+              className="bg-white rounded-2xl border border-gray-200/80 p-5 flex flex-wrap items-center justify-between gap-4 hover:border-gray-300 transition-colors"
             >
               <div className="space-y-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold text-gray-900">{m.title}</span>
+                  <span className="text-[15px] font-medium text-gray-900">{m.title}</span>
                   <StatusBadge status={m.status} />
                   <StatusBadge status={m.paymentStatus} label={`Payment: ${m.paymentStatus.replace(/_/g, ' ')}`} />
                 </div>
-                <p className="text-xs text-gray-500">
+                <p className="text-[12.5px] text-gray-500">
                   {m.projectTitle} · Client: {m.clientName} · Due {formatDate(m.deadline)} · {m.currency}{' '}
                   {Number(m.amount).toLocaleString()}
                 </p>
               </div>
               <Link
                 href={`/freelancer/contracts/${m.contractId}/milestones/${m.id}`}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium shrink-0"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-medium shrink-0"
               >
-                Open Milestone <ArrowUpRight className="w-3.5 h-3.5" />
+                Deliverable Details <ArrowUpRight className="w-3.5 h-3.5" />
               </Link>
             </div>
           ))}

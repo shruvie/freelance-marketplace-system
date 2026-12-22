@@ -368,15 +368,36 @@ export async function refreshAccessTokenInDb(refreshToken) {
   return issueTokenPair(user);
 }
 
+const AUTH_CACHE_TTL_MS = 10000;
+const authUserCache = globalThis.__authUserCache || (globalThis.__authUserCache = new Map());
+
+export function invalidateAuthUserCache(email = null) {
+  if (!email) {
+    authUserCache.clear();
+    return;
+  }
+  authUserCache.delete(String(email).trim().toLowerCase());
+}
+
 export async function getUserFromAuthHeader(authHeader) {
   if (!authHeader || !String(authHeader).startsWith('Bearer ')) return null;
   const token = String(authHeader).slice(7).trim();
   const payload = verifyJwt(token, getJwtSecret());
   if (!payload?.sub) return null;
 
+  const cacheKey = String(payload.sub).trim().toLowerCase();
+  const cached = authUserCache.get(cacheKey);
+  if (cached && cached.exp > Date.now()) {
+    return cached.user;
+  }
+
   const db = getDbPool();
   const fullUser = await getFullUserByIdOrEmail(db, { email: payload.sub });
-  if (!fullUser || !fullUser.is_active) return null;
+  if (!fullUser || !fullUser.is_active) {
+    authUserCache.delete(cacheKey);
+    return null;
+  }
+  authUserCache.set(cacheKey, { user: fullUser, exp: Date.now() + AUTH_CACHE_TTL_MS });
   return fullUser;
 }
 
@@ -389,6 +410,7 @@ export async function startOnboardingInDb(user) {
       [nextStep, user.id]
     );
   }
+  invalidateAuthUserCache(user.email);
   return getFullUserByIdOrEmail(db, { id: user.id });
 }
 
@@ -436,6 +458,7 @@ export async function updateOnboardingStepInDb(user, payload) {
     [nextStep, user.id]
   );
 
+  invalidateAuthUserCache(user.email);
   return getFullUserByIdOrEmail(db, { id: user.id });
 }
 
@@ -478,5 +501,6 @@ export async function completeOnboardingInDb(user) {
      WHERE id = $1`,
     [user.id]
   );
+  invalidateAuthUserCache(user.email);
   return getFullUserByIdOrEmail(db, { id: user.id });
 }

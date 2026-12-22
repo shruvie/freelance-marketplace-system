@@ -1,19 +1,11 @@
 'use client';
+import { SkeletonRegion, FreelancerProfileSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, use } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import {
-  ArrowLeft,
-  Briefcase,
-  CheckCircle2,
-  ExternalLink,
-  Loader2,
-  MapPin,
-  MessageSquare,
-  ShieldCheck,
-  Star,
-} from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import FreelancerProfileView from '@/components/FreelancerProfileView';
 import { api } from '@/lib/api';
 import toast from 'react-hot-toast';
 
@@ -96,10 +88,7 @@ export default function PublicFreelancerProfilePage({ params }) {
   if (loading) {
     return (
       <div className="min-h-screen bg-white">
-        <div className="max-w-5xl mx-auto px-6 py-16 flex flex-col items-center justify-center space-y-3">
-          <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
-          <p className="text-sm font-medium text-gray-500">Loading freelancer profile...</p>
-        </div>
+        <SkeletonRegion label="Loading profile" className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6"><FreelancerProfileSkeleton /></SkeletonRegion>
       </div>
     );
   }
@@ -122,10 +111,11 @@ export default function PublicFreelancerProfilePage({ params }) {
   }
 
   const isClient = (viewer?.role || '').toLowerCase() === 'client';
+  const isSelf = viewer?.id != null && String(viewer.id) === String(freelancer.id);
 
   return (
     <div className="min-h-screen bg-white">
-      <div className="max-w-5xl mx-auto px-6 py-8 space-y-7">
+      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6 space-y-5">
         <Link
           href={isClient ? '/client/find-freelancers' : '/freelancers'}
           className="inline-flex items-center gap-2 text-xs font-medium text-gray-500 hover:text-emerald-600 transition-colors"
@@ -133,190 +123,57 @@ export default function PublicFreelancerProfilePage({ params }) {
           <ArrowLeft className="w-4 h-4" /> Back to Talent
         </Link>
 
-        {/* Profile Header Card */}
-        <div className="bg-white border border-gray-200/80 rounded-2xl p-6 sm:p-8 space-y-6">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="flex items-start gap-4">
-              <div className="w-16 h-16 rounded-full bg-[#F5F7F8] border border-gray-200/80 overflow-hidden flex items-center justify-center shrink-0">
-                {freelancer.avatar ? (
-                  <img src={freelancer.avatar} alt={freelancer.name} className="w-full h-full object-cover" />
-                ) : (
-                  <span className="text-xl font-medium text-emerald-700">
-                    {(freelancer.name || 'F').charAt(0).toUpperCase()}
-                  </span>
-                )}
-              </div>
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-2xl font-medium text-gray-900">{freelancer.name}</h1>
-                  {freelancer.isVerified && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-medium">
-                      <ShieldCheck className="w-3.5 h-3.5" /> Verified
-                    </span>
-                  )}
-                </div>
-                <p className="text-sm font-medium text-emerald-700">{freelancer.title}</p>
-                <div className="flex flex-wrap items-center gap-4 text-xs text-gray-500 pt-1">
-                  {freelancer.location && (
-                    <span className="inline-flex items-center gap-1">
-                      <MapPin className="w-3.5 h-3.5 text-gray-400" /> {freelancer.location}
-                    </span>
-                  )}
-                  {freelancer.memberSince && <span>Member since {freelancer.memberSince}</span>}
-                  {freelancer.availability && <span>Availability: {freelancer.availability}</span>}
-                </div>
-              </div>
-            </div>
-
-            {/* Client Conversation Actions (never sends an automatic message) */}
-            <div className="flex flex-col sm:flex-row md:flex-col items-stretch sm:items-center md:items-end gap-2.5 shrink-0">
-              {isClient && clientProjects.length > 0 && (
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                  <select
-                    value={selectedProjectId}
-                    onChange={(e) => setSelectedProjectId(e.target.value)}
-                    aria-label="Select project for conversation"
-                    className="px-3.5 py-2 rounded-xl bg-[#F5F7F8] border border-gray-200/80 text-xs font-medium text-gray-800 focus:outline-none focus:border-emerald-600"
-                  >
-                    {clientProjects.map((p) => (
-                      <option key={p.id} value={String(p.id)}>
-                        {p.title}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={!selectedProjectId}
-                    onClick={() =>
-                      router.push(`/projects/${selectedProjectId}/discussion?freelancer_id=${freelancer.id}`)
-                    }
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    <MessageSquare className="w-4 h-4" />
-                    Open Project Discussion
-                  </button>
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={handleOpenDirectChat}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-gray-200/80 hover:bg-[#F5F7F8] text-gray-800 text-xs font-medium transition-colors cursor-pointer"
+        <FreelancerProfileView
+          freelancer={freelancer}
+          isOwner={isSelf}
+          actions={
+            isSelf ? (
+              <Link
+                href="/freelancer/profile"
+                className="px-6 py-2.5 rounded-md border border-gray-300 bg-white hover:bg-[#F5F7F8] text-[14px] font-medium text-gray-900 transition-colors"
               >
-                <MessageSquare className="w-4 h-4 text-emerald-600" />
-                Initiate Direct Message
-              </button>
-            </div>
-          </div>
-
-          {/* Metrics Row */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 p-4 rounded-xl bg-[#F5F7F8] border border-gray-200/80">
-            <div>
-              <p className="text-[11.5px] text-gray-500">Hourly Rate</p>
-              <p className="text-[16px] font-medium text-gray-900 mt-0.5">
-                {freelancer.hourlyRate ? `$${freelancer.hourlyRate}/hr` : 'Negotiable'}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11.5px] text-gray-500">Experience</p>
-              <p className="text-[16px] font-medium text-gray-900 mt-0.5">
-                {freelancer.experienceYears != null ? `${freelancer.experienceYears} years` : 'Not listed'}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11.5px] text-gray-500">Completed Contracts</p>
-              <p className="text-[16px] font-medium text-gray-900 mt-0.5">
-                {freelancer.completedProjectsCount || 0}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11.5px] text-gray-500">Client Rating</p>
-              <p className="text-[16px] font-medium text-gray-900 mt-0.5 inline-flex items-center gap-1">
-                {freelancer.reviewCount > 0 && freelancer.rating != null ? (
-                  <>
-                    <Star className="w-4 h-4 text-amber-400 fill-current" />
-                    {freelancer.rating} ({freelancer.reviewCount})
-                  </>
-                ) : (
-                  'New'
-                )}
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-8 space-y-5">
-              <div>
-                <h2 className="text-sm font-medium text-gray-900 mb-2">Overview</h2>
-                <p className="text-sm text-gray-600 leading-relaxed whitespace-pre-line">
-                  {freelancer.bio || 'No bio provided.'}
-                </p>
-              </div>
-              {freelancer.servicesOffered && (
-                <div>
-                  <h2 className="text-sm font-medium text-gray-900 mb-2">Services Offered</h2>
-                  <p className="text-sm text-gray-600">{freelancer.servicesOffered}</p>
-                </div>
-              )}
-            </div>
-
-            <div className="lg:col-span-4 space-y-5">
-              {freelancer.skills?.length > 0 && (
-                <div>
-                  <h2 className="text-sm font-medium text-gray-900 mb-2.5">Skills</h2>
-                  <div className="flex flex-wrap gap-1.5">
-                    {freelancer.skills.map((s) => (
-                      <span
-                        key={s}
-                        className="px-3 py-1 rounded-full bg-[#F5F7F8] border border-gray-200/80 text-xs text-gray-700 font-medium"
-                      >
-                        {s}
-                      </span>
-                    ))}
+                Edit profile
+              </Link>
+            ) : (
+              <>
+                {/* Client conversation actions (never sends an automatic message) */}
+                {isClient && clientProjects.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedProjectId}
+                      onChange={(e) => setSelectedProjectId(e.target.value)}
+                      aria-label="Select project for conversation"
+                      className="max-w-[180px] h-[44px] px-3 rounded-md bg-white border border-gray-300 text-[13px] text-gray-800 focus:outline-none focus:border-emerald-600"
+                    >
+                      {clientProjects.map((p) => (
+                        <option key={p.id} value={String(p.id)}>
+                          {p.title}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!selectedProjectId}
+                      onClick={() =>
+                        router.push(`/client/messages?project_id=${selectedProjectId}&partner_id=${freelancer.id}`)
+                      }
+                      className="h-[44px] px-5 rounded-md border border-gray-300 bg-white hover:bg-[#F5F7F8] text-[14px] font-medium text-gray-900 transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      Project discussion
+                    </button>
                   </div>
-                </div>
-              )}
-
-              {(freelancer.portfolioUrl || freelancer.githubUrl || freelancer.linkedinUrl) && (
-                <div className="space-y-2">
-                  <h2 className="text-sm font-medium text-gray-900">External Links</h2>
-                  {freelancer.portfolioUrl && (
-                    <a
-                      href={freelancer.portfolioUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#F5F7F8] border border-gray-200/80 text-xs font-medium text-gray-700 hover:text-emerald-700"
-                    >
-                      <span>Portfolio</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                  {freelancer.githubUrl && (
-                    <a
-                      href={freelancer.githubUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#F5F7F8] border border-gray-200/80 text-xs font-medium text-gray-700 hover:text-emerald-700"
-                    >
-                      <span>GitHub</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                  {freelancer.linkedinUrl && (
-                    <a
-                      href={freelancer.linkedinUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#F5F7F8] border border-gray-200/80 text-xs font-medium text-gray-700 hover:text-emerald-700"
-                    >
-                      <span>LinkedIn</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleOpenDirectChat}
+                  className="h-[44px] px-7 rounded-md bg-emerald-600 hover:bg-emerald-700 text-[14px] font-medium text-white transition-colors cursor-pointer"
+                >
+                  Message
+                </button>
+              </>
+            )
+          }
+        />
       </div>
     </div>
   );

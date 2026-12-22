@@ -115,12 +115,12 @@ export default function SavedSidebar({ isOpen, onClose, user }) {
 
               <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-[#FAFAFB]">
                 {loading ? (
-                  <div className="space-y-3 p-2">
+                  <div className="space-y-3 p-2" role="status" aria-busy="true">
                     {[1, 2].map((i) => (
-                      <div key={i} className="bg-white rounded-2xl p-4 animate-pulse space-y-2.5">
-                        <div className="h-3.5 bg-gray-100 rounded w-1/3" />
-                        <div className="h-4 bg-gray-100 rounded w-3/4" />
-                        <div className="h-3 bg-gray-100 rounded w-1/2" />
+                      <div key={i} className="bg-white rounded-2xl p-4 space-y-2.5">
+                        <div className="h-3.5 skeleton rounded w-1/3" />
+                        <div className="h-4 skeleton rounded w-3/4" />
+                        <div className="h-3 skeleton rounded w-1/2" />
                       </div>
                     ))}
                   </div>

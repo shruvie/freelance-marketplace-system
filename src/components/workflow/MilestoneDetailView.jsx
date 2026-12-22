@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, DetailSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
@@ -12,7 +13,6 @@ import {
   FileText,
   History,
   Info,
-  Loader2,
   MessageSquarePlus,
   Plus,
   RefreshCw,
@@ -177,9 +177,7 @@ export default function MilestoneDetailView({ contractId, milestoneId, rolePrefi
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <Loader2 className="w-7 h-7 animate-spin text-emerald-600" />
-      </div>
+      <SkeletonRegion label="Loading milestone"><DetailSkeleton /></SkeletonRegion>
     );
   }
 

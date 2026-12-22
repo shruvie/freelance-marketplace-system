@@ -1,3 +1,6 @@
+import { readMessageAttachments } from '@/lib/chat-attachments';
+import { sanitizePastProjects, sanitizeWorkExperience } from '@/lib/profile-content';
+import { isOwnProfileMediaUrl } from '@/lib/profile-media';
 import { Pool } from 'pg';
 import fs from 'fs';
 import path from 'path';
@@ -407,7 +410,7 @@ export async function fetchProposalsFromDb(freelancerId = null) {
            COALESCE(pr.is_shortlisted, false) as is_shortlisted, pr.created_at, pr.cover_letter,
            p.id as project_id, p.client_id, p.title as project_title, p.category as project_category, p.budget as project_budget,
            p.budget_type, p.is_company_confidential,
-           u.name as client_name, prof.company_name, prof.client_type, prof.is_company_public,
+           u.name as client_name, prof.profile_image as client_avatar, prof.company_name, prof.client_type, prof.is_company_public,
            (SELECT o.id FROM offers o WHERE o.project_id = p.id AND o.freelancer_id = pr.freelancer_id ORDER BY o.id DESC LIMIT 1) as offer_id,
            (SELECT o.status FROM offers o WHERE o.project_id = p.id AND o.freelancer_id = pr.freelancer_id ORDER BY o.id DESC LIMIT 1) as offer_status,
            (SELECT c.id FROM contracts c WHERE c.project_id = p.id AND c.freelancer_id = pr.freelancer_id ORDER BY c.id DESC LIMIT 1) as contract_id,
@@ -443,6 +446,7 @@ export async function fetchProposalsFromDb(freelancerId = null) {
       clientId: r.client_id,
       projectTitle: r.project_title,
       clientName: publicClientLabel,
+      clientAvatar: (!isConf && r.client_avatar) ? r.client_avatar : null,
       appliedDate: r.created_at ? new Date(r.created_at).toISOString().split('T')[0] : 'Today',
       status: statusLabel,
       rawStatus: r.status,
@@ -555,7 +559,7 @@ export async function fetchThreadMessagesFromDb(userId, partnerId) {
   const pid = parseInt(partnerId);
 
   const sql = `
-    SELECT id, sender_id, receiver_id, contract_id, message, attachments, is_read, created_at
+    SELECT id, sender_id, receiver_id, project_id, conversation_id, contract_id, message_type, event_type, metadata_json, message, attachments, is_read, created_at
     FROM messages
     WHERE (sender_id = $1 AND receiver_id = $2)
        OR (sender_id = $2 AND receiver_id = $1)
@@ -564,21 +568,39 @@ export async function fetchThreadMessagesFromDb(userId, partnerId) {
 
   const res = await db.query(sql, [uid, pid]);
 
-  // Mark incoming messages as read
-  await db.query(
-    `UPDATE messages SET is_read = true WHERE sender_id = $1 AND receiver_id = $2 AND is_read = false`,
-    [pid, uid]
-  );
+  // Mark incoming messages as read only when unread rows exist
+  if (res.rows.some((r) => Number(r.receiver_id) === uid && !r.is_read)) {
+    db.query(
+      `UPDATE messages SET is_read = true WHERE sender_id = $1 AND receiver_id = $2 AND is_read = false`,
+      [pid, uid]
+    ).catch(() => {});
+  }
 
-  return res.rows.map(r => ({
-    id: r.id,
-    senderId: r.sender_id,
-    receiverId: r.receiver_id,
-    contractId: r.contract_id,
-    message: r.message,
-    isRead: r.is_read,
-    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()
-  }));
+  return res.rows.map(r => {
+    let parsedMeta = null;
+    if (r.metadata_json) {
+      try {
+        parsedMeta = JSON.parse(r.metadata_json);
+      } catch {
+        parsedMeta = null;
+      }
+    }
+    return {
+      id: r.id,
+      senderId: r.sender_id,
+      receiverId: r.receiver_id,
+      projectId: r.project_id ?? null,
+      conversationId: r.conversation_id ?? null,
+      contractId: r.contract_id,
+      messageType: r.message_type || 'user',
+      eventType: r.event_type || null,
+      metadata: parsedMeta,
+      message: r.message,
+      ...readMessageAttachments(r),
+      isRead: r.is_read,
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()
+    };
+  });
 }
 
 export async function sendMessageInDb({ senderId, receiverId, message, contractId = null }) {
@@ -1173,6 +1195,7 @@ export async function updateUserSettingsInDb(userId, payload = {}) {
     availability: payload.availability,
     expected_hours: payload.expected_hours,
     portfolio_url: payload.portfolio_url,
+    portfolio_label: payload.portfolio_label === undefined ? undefined : String(payload.portfolio_label || '').trim().slice(0, 60),
     github_url: payload.github_url,
     linkedin_url: payload.linkedin_url,
     skills: Array.isArray(payload.skills) ? payload.skills : undefined,
@@ -1183,7 +1206,27 @@ export async function updateUserSettingsInDb(userId, payload = {}) {
     website: payload.website,
     company_description: payload.company_description,
     communication_pref: payload.communication_pref,
+    services_offered: Array.isArray(payload.services_offered)
+      ? payload.services_offered.map((s) => String(s).trim()).filter(Boolean).slice(0, 20).join(', ')
+      : payload.services_offered,
   };
+
+  // Profile images: only images this user uploaded through the signed upload.
+  for (const [col, kind] of [['profile_image', 'avatar'], ['banner_image', 'banner']]) {
+    const val = payload[col];
+    if (val === undefined) continue;
+    if (val && !isOwnProfileMediaUrl(uid, val, kind)) {
+      const err = new Error('That image could not be verified. Please upload it again.');
+      err.status = 400;
+      throw err;
+    }
+    allowedFields[col] = val || null;
+  }
+
+  // Showcase sections stored as JSONB
+  const jsonFields = {};
+  if (payload.work_experience !== undefined) jsonFields.work_experience = sanitizeWorkExperience(payload.work_experience);
+  if (payload.past_projects !== undefined) jsonFields.past_projects = sanitizePastProjects(payload.past_projects, uid);
 
   const sets = [];
   const params = [];
@@ -1193,10 +1236,24 @@ export async function updateUserSettingsInDb(userId, payload = {}) {
       sets.push(`${col} = $${params.length}`);
     }
   }
+  for (const [col, val] of Object.entries(jsonFields)) {
+    params.push(JSON.stringify(val));
+    sets.push(`${col} = $${params.length}::jsonb`);
+  }
 
   if (sets.length > 0) {
     params.push(uid);
-    await db.query(`UPDATE profiles SET ${sets.join(', ')} WHERE user_id = $${params.length}`, params);
+    try {
+      await db.query(`UPDATE profiles SET ${sets.join(', ')} WHERE user_id = $${params.length}`, params);
+    } catch (err) {
+      // 42703 = undefined column: the profile showcase migration has not run yet.
+      if (err?.code === '42703') {
+        const e = new Error('This profile section needs a database update before it can be saved.');
+        e.status = 503;
+        throw e;
+      }
+      throw err;
+    }
   }
 
   return { success: true, message: 'Settings saved' };

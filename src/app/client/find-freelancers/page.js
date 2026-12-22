@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonRegion, CardGridSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useMemo, Suspense } from 'react';
 import FilterCombobox from '@/components/FilterCombobox';
@@ -6,15 +7,20 @@ import { SKILL_KEYWORDS, DESIGNATION_KEYWORDS } from '@/lib/talentKeywords';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, MapPin, Star, Bookmark, ShieldCheck, ChevronDown, Check, X, Send, Loader2, ExternalLink, Briefcase, Mail, MessageSquare, SlidersHorizontal } from 'lucide-react';
 import { api } from '@/lib/api';
+import { readPageCache, writePageCache } from '@/lib/pageCache';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
 
 function FindFreelancersContent() {
+  const searchParams = useSearchParams();
+  const searchQ = searchParams?.get('q') || '';
+  const [cachedList] = useState(() => readPageCache(`client:find-freelancers:${searchQ}`));
+
   const [user, setUser] = useState(null);
-  const [rawFreelancers, setRawFreelancers] = useState([]);
-  const [freelancers, setFreelancers] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [rawFreelancers, setRawFreelancers] = useState(cachedList ?? []);
+  const [freelancers, setFreelancers] = useState(cachedList ?? []);
+  const [loading, setLoading] = useState(!cachedList);
   const [selectedFreelancer, setSelectedFreelancer] = useState(null);
   const [savedFreelancers, setSavedFreelancers] = useState([]);
 
@@ -31,9 +37,6 @@ function FindFreelancersContent() {
   const [selectedSkill, setSelectedSkill] = useState('');
   const [locationFilter, setLocationFilter] = useState('');
 
-  const searchParams = useSearchParams();
-  const searchQ = searchParams?.get('q') || '';
-
   // 1. Fetch current client user
   useEffect(() => {
     api.auth.me().then(data => {
@@ -43,11 +46,19 @@ function FindFreelancersContent() {
 
   // 2. Fetch live freelancers from database
   const loadFreelancers = async () => {
-    setLoading(true);
+    const cacheKey = `client:find-freelancers:${searchQ}`;
+    const snapshot = readPageCache(cacheKey);
+    if (snapshot) {
+      setRawFreelancers(snapshot);
+      setFreelancers(snapshot);
+    } else {
+      setLoading(true);
+    }
     try {
       const data = await api.freelancers.getAll({ q: searchQ });
       setRawFreelancers(data || []);
       setFreelancers(data || []);
+      writePageCache(cacheKey, data || []);
     } catch (err) {
       console.error("Failed to fetch freelancers:", err);
       toast.error("Failed to load freelancers from server");
@@ -337,10 +348,7 @@ function FindFreelancersContent() {
           )}
 
           {loading ? (
-            <div className="bg-white border border-gray-200/80 rounded-2xl p-12 text-center text-gray-400 flex flex-col items-center justify-center space-y-3">
-              <Loader2 className="w-8 h-8 text-emerald-500 animate-spin" />
-              <p className="text-sm font-medium text-gray-500">Loading verified talent from database...</p>
-            </div>
+            <SkeletonRegion label="Loading talent"><CardGridSkeleton count={6} /></SkeletonRegion>
           ) : freelancers.length === 0 ? (
             <div className="bg-white border border-gray-200/80 rounded-2xl p-8 text-center text-gray-500">
               No freelancers match your current filter parameters.
@@ -409,7 +417,7 @@ function FindFreelancersContent() {
                 {/* Skills */}
                 <div className="flex flex-wrap items-center gap-1.5 mt-3">
                   {freelancer.skills.slice(0, 4).map(skill => (
-                    <span key={skill} className="px-2.5 py-0.5 bg-[#F5F7F8] border border-gray-200/70 text-gray-700 text-[10.5px] font-medium rounded-full">
+                    <span key={skill} className="px-2.5 py-0.5 bg-[#F5F7F8] text-gray-700 text-[10.5px] font-medium rounded-full">
                       {skill}
                     </span>
                   ))}
@@ -668,7 +676,7 @@ function FindFreelancersContent() {
 
 export default function FindFreelancers() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-white" />}>
+    <Suspense fallback={<SkeletonRegion label="Loading talent"><CardGridSkeleton count={6} /></SkeletonRegion>}>
       <FindFreelancersContent />
     </Suspense>
   );
