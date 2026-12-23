@@ -36,7 +36,6 @@ function validateOfferTerms({
 }) {
   if (!String(scopeSummary || '').trim()) throw httpErr('Project scope is required', 400);
   if (!String(deliverables || '').trim()) throw httpErr('Project deliverables are required', 400);
-  if (!String(revisionPolicy || '').trim()) throw httpErr('Revision policy is required', 400);
   if (!String(paymentArrangement || '').trim()) throw httpErr('Payment arrangement is required', 400);
 
   const total = Number(totalPrice);
@@ -84,7 +83,7 @@ function validateOfferTerms({
 
   if (Math.abs(Math.round(msSum * 100) - Math.round(total * 100)) > 1) {
     throw httpErr(
-      `Milestone amounts ($${msSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}) must add up exactly to total agreed price ($${total.toLocaleString(undefined, { minimumFractionDigits: 2 })})`,
+      `Milestone amounts (₹${msSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}) must add up exactly to total agreed price (₹${total.toLocaleString(undefined, { minimumFractionDigits: 2 })})`,
       400
     );
   }
@@ -427,7 +426,7 @@ async function serializeOffer(db, offerRow) {
       scopeSummary: v.scope_summary,
       deliverables: v.deliverables,
       totalPrice: Number(v.total_price),
-      currency: v.currency || 'USD',
+      currency: v.currency || 'INR',
       estimatedStartDate: v.estimated_start_date ? new Date(v.estimated_start_date).toISOString() : null,
       completionDeadline: v.completion_deadline ? new Date(v.completion_deadline).toISOString() : null,
       revisionPolicy: v.revision_policy,
@@ -572,7 +571,7 @@ function serializeDiscussionMessage(m, sender) {
   };
 }
 
-export async function getProjectDiscussionFromDb(projectId, user, { proposalId = null, freelancerId = null } = {}) {
+export async function getProjectDiscussionFromDb(projectId, user, { proposalId = null, freelancerId = null, markRead = true } = {}) {
   const db = getDbPool();
   const { project, proposal, targetFreelancerId } = await assertProjectParticipant(db, projectId, user, {
     proposalId,
@@ -671,7 +670,7 @@ export async function getProjectDiscussionFromDb(projectId, user, { proposalId =
     ),
   ]);
 
-  if (msgsRes.rows.some((m) => Number(m.receiver_id) === Number(user.id) && !m.is_read)) {
+  if (markRead && msgsRes.rows.some((m) => Number(m.receiver_id) === Number(user.id) && !m.is_read)) {
     db.query(
       `UPDATE messages SET is_read = true WHERE conversation_id = $1 AND receiver_id = $2 AND is_read = false`,
       [conv.id, user.id]
@@ -821,7 +820,7 @@ export async function getOfferDetailFromDb(offerId, user) {
 function computeChangeSummary(prevVer, prevMilestones, total, msCount, endDt, userNote) {
   const diffs = [];
   if (prevVer && Math.abs(Number(prevVer.total_price) - total) > 0.01) {
-    diffs.push(`Price $${Number(prevVer.total_price).toLocaleString()} -> $${total.toLocaleString()}`);
+    diffs.push(`Price ₹${Number(prevVer.total_price).toLocaleString()} -> ₹${total.toLocaleString()}`);
   }
   if (prevMilestones && prevMilestones.length !== msCount) {
     diffs.push(`Milestones ${prevMilestones.length} -> ${msCount}`);
@@ -864,7 +863,7 @@ export async function createOfferInDb(user, payload) {
   const recipientId = user.id === project.client_id ? targetFreelancerId : project.client_id;
   const saveAsDraft = Boolean(payload.save_as_draft);
   const initialStatus = saveAsDraft ? 'Draft' : 'Pending Response';
-  const currency = String(payload.currency || 'USD').toUpperCase();
+  const currency = String(payload.currency || 'INR').toUpperCase();
 
   const client = await db.connect();
   let offerId = null;
@@ -943,7 +942,7 @@ export async function createOfferInDb(user, payload) {
         currency,
         startDt,
         endDt,
-        String(payload.revision_policy).trim(),
+        String(payload.revision_policy || '').trim(),
         String(payload.payment_arrangement).trim(),
         String(payload.additional_terms || '').trim() || null,
         changeSum,
@@ -1052,10 +1051,10 @@ export async function updateDraftOfferInDb(offerId, user, payload) {
         String(payload.scope_summary).trim(),
         String(payload.deliverables).trim(),
         total,
-        String(payload.currency || 'USD').toUpperCase(),
+        String(payload.currency || 'INR').toUpperCase(),
         startDt,
         endDt,
-        String(payload.revision_policy).trim(),
+        String(payload.revision_policy || '').trim(),
         String(payload.payment_arrangement).trim(),
         String(payload.additional_terms || '').trim() || null,
         payload.change_summary ? String(payload.change_summary).trim() : null,
@@ -1122,7 +1121,7 @@ export async function sendDraftOfferInDb(offerId, user) {
       offer_id: offer.id,
       version_number: ver.version_number,
       total_price: Number(ver.total_price),
-      currency: ver.currency || 'USD',
+      currency: ver.currency || 'INR',
       milestones_count: msCount,
       estimated_start_date: ver.estimated_start_date ? new Date(ver.estimated_start_date).toISOString() : null,
       completion_deadline: ver.completion_deadline ? new Date(ver.completion_deadline).toISOString() : null,
@@ -1189,7 +1188,7 @@ export async function counterofferInDb(offerId, user, payload) {
   const recipientId = user.id === offer.client_id ? offer.freelancer_id : offer.client_id;
   const saveAsDraft = Boolean(payload.save_as_draft);
   const newStatus = saveAsDraft ? 'Draft' : 'Pending Response';
-  const currency = String(payload.currency || 'USD').toUpperCase();
+  const currency = String(payload.currency || 'INR').toUpperCase();
 
   const conv = await ensureProjectConversation(db, {
     projectId: offer.project_id,
@@ -1232,7 +1231,7 @@ export async function counterofferInDb(offerId, user, payload) {
         currency,
         startDt,
         endDt,
-        String(payload.revision_policy).trim(),
+        String(payload.revision_policy || '').trim(),
         String(payload.payment_arrangement).trim(),
         String(payload.additional_terms || '').trim() || null,
         changeSum,
@@ -1514,7 +1513,7 @@ async function computeClosureSummary(db, contract) {
   if (outstandingRevisions.length > 0) blockingReasons.push(`${outstandingRevisions.length} milestone(s) have open revision requests.`);
   if (disputedPayments.length > 0) blockingReasons.push(`${disputedPayments.length} payment record(s) are marked disputed.`);
   if (unconfirmedPayments.length > 0) blockingReasons.push(`${unconfirmedPayments.length} payment record(s) await freelancer confirmation.`);
-  if (outstandingAmount > 0.01) blockingReasons.push(`${contract.currency || 'USD'} ${outstandingAmount.toLocaleString()} remains unpaid or unconfirmed.`);
+  if (outstandingAmount > 0.01) blockingReasons.push(`${contract.currency || 'INR'} ${outstandingAmount.toLocaleString()} remains unpaid or unconfirmed.`);
 
   return {
     totalMilestones: milestones.length,
@@ -1573,7 +1572,7 @@ export async function listMyContractsFromDb(user) {
       projectTitle: projRes.rows[0]?.title || `Project #${c.project_id}`,
       status: c.status,
       agreedPrice: Math.round(agreed * 100) / 100,
-      currency: c.currency || 'USD',
+      currency: c.currency || 'INR',
       confirmedValue: Math.round(confirmedVal * 100) / 100,
       milestoneCount: milestones.length,
       completedMilestoneCount: doneMs,
@@ -1661,7 +1660,7 @@ export async function getContractWorkspaceFromDb(contractId, user) {
     scopeSummary: v.scope_summary,
     deliverables: v.deliverables,
     totalPrice: Number(v.total_price || 0),
-    currency: v.currency || 'USD',
+    currency: v.currency || 'INR',
     estimatedStartDate: v.estimated_start_date ? new Date(v.estimated_start_date).toISOString() : null,
     completionDeadline: v.completion_deadline ? new Date(v.completion_deadline).toISOString() : null,
     milestones: parseJsonSafe(v.milestones_snapshot_json, []),
@@ -1759,7 +1758,7 @@ export async function getContractWorkspaceFromDb(contractId, user) {
     milestoneId: p.milestone_id,
     milestoneTitle: p.milestone_id ? msTitleMap[p.milestone_id] || 'Milestone Payment' : 'Contract Payment',
     amount: Number(p.amount || 0),
-    currency: p.currency || contract.currency || 'USD',
+    currency: p.currency || contract.currency || 'INR',
     provider: p.provider,
     paymentMethod: p.payment_method || p.provider || 'bank_transfer',
     paymentReference: p.payment_reference || p.provider_tx_id,
@@ -1770,6 +1769,10 @@ export async function getContractWorkspaceFromDb(contractId, user) {
     status: p.status,
     confirmationStatus: p.confirmation_status || (p.status === 'completed' ? 'confirmed' : 'pending_confirmation'),
     confirmedAt: p.confirmed_at ? new Date(p.confirmed_at).toISOString() : null,
+    // Gateway payments: 10% platform fee, the rest paid out to the freelancer
+    platformFee: p.platform_fee != null ? Number(p.platform_fee) : null,
+    freelancerAmount: p.freelancer_amount != null ? Number(p.freelancer_amount) : null,
+    splitStatus: p.split_status || null,
     confirmationNote: p.confirmation_note || null,
     createdAt: p.created_at ? new Date(p.created_at).toISOString() : null,
   }));
@@ -1820,7 +1823,7 @@ export async function getContractWorkspaceFromDb(contractId, user) {
       conversationId: conv.id,
       status: contract.status,
       agreedPrice: Number(contract.agreed_price || currentV?.totalPrice || 0),
-      currency: contract.currency || 'USD',
+      currency: contract.currency || 'INR',
       paymentArrangement: contract.payment_arrangement || currentV?.paymentArrangement || null,
       revisionPolicy: contract.revision_policy || currentV?.revisionPolicy || null,
       currentVersionId: contract.current_version_id,
@@ -2390,10 +2393,10 @@ export async function proposeContractAmendmentInDb(contractId, user, payload) {
     scope_summary: String(payload.scope_summary).trim(),
     deliverables: String(payload.deliverables).trim(),
     total_price: total,
-    currency: String(payload.currency || contract.currency || 'USD').toUpperCase(),
+    currency: String(payload.currency || contract.currency || 'INR').toUpperCase(),
     estimated_start_date: startDt.toISOString(),
     completion_deadline: endDt.toISOString(),
-    revision_policy: String(payload.revision_policy).trim(),
+    revision_policy: String(payload.revision_policy || '').trim(),
     payment_arrangement: String(payload.payment_arrangement).trim(),
     additional_terms: String(payload.additional_terms || '').trim() || null,
     milestones: parsedMilestones.map((m, i) => ({
@@ -2789,7 +2792,7 @@ export async function getMilestoneDetailFromDb(milestoneId, user) {
       description: ms.description,
       deliverables: ms.deliverables || ms.description,
       amount: Number(ms.amount || 0),
-      currency: contract.currency || 'USD',
+      currency: contract.currency || 'INR',
       paymentArrangement: contract.payment_arrangement,
       deadline: ms.deadline ? new Date(ms.deadline).toISOString() : null,
       status: normStatus,
@@ -2803,7 +2806,7 @@ export async function getMilestoneDetailFromDb(milestoneId, user) {
       id: contract.id,
       status: contract.status,
       agreedPrice: Number(contract.agreed_price || 0),
-      currency: contract.currency || 'USD',
+      currency: contract.currency || 'INR',
       paymentArrangement: contract.payment_arrangement,
       revisionPolicy: contract.revision_policy,
       latestVersionNumber: contract.latest_version_number || 1,
@@ -2855,7 +2858,7 @@ export async function getMilestoneDetailFromDb(milestoneId, user) {
     payments: paysRes.rows.map(p => ({
       id: p.id,
       amount: Number(p.amount || 0),
-      currency: p.currency || contract.currency || 'USD',
+      currency: p.currency || contract.currency || 'INR',
       paymentMethod: p.payment_method || p.provider || 'bank_transfer',
       paymentReference: p.payment_reference || p.provider_tx_id,
       paymentDate: p.payment_date ? new Date(p.payment_date).toISOString() : (p.created_at ? new Date(p.created_at).toISOString() : null),
@@ -2865,6 +2868,10 @@ export async function getMilestoneDetailFromDb(milestoneId, user) {
       status: p.status,
       confirmationStatus: p.confirmation_status || (p.status === 'completed' ? 'confirmed' : 'pending_confirmation'),
       confirmedAt: p.confirmed_at ? new Date(p.confirmed_at).toISOString() : null,
+      // Gateway payments: 10% platform fee, the rest paid out to the freelancer
+      platformFee: p.platform_fee != null ? Number(p.platform_fee) : null,
+      freelancerAmount: p.freelancer_amount != null ? Number(p.freelancer_amount) : null,
+      splitStatus: p.split_status || null,
       confirmationNote: p.confirmation_note || null,
       createdAt: p.created_at ? new Date(p.created_at).toISOString() : null,
     })),
@@ -3120,7 +3127,7 @@ export async function recordExternalPaymentInDb(contractId, user, payload) {
     if (!ms) throw httpErr('Milestone not found on this contract', 404);
   }
 
-  const currency = String(payload?.currency || contract.currency || 'USD').toUpperCase();
+  const currency = String(payload?.currency || contract.currency || 'INR').toUpperCase();
   const ins = await db.query(
     `INSERT INTO payments (
        contract_id, milestone_id, amount, currency, provider, provider_tx_id, status,
@@ -3301,4 +3308,118 @@ export async function confirmExternalPaymentInDb(paymentId, user, payload) {
     milestoneId: ms?.id || null,
   });
   return { id: pid, status: 'disputed', confirmationStatus: 'disputed', confirmedAt: null };
+}
+
+export async function getContractReviewFromDb(contractId, user) {
+  const db = getDbPool();
+  const cid = parseInt(contractId, 10);
+  if (isNaN(cid)) throw httpErr('Invalid contract ID', 400);
+
+  const cRes = await db.query(`SELECT id, client_id, freelancer_id FROM contracts WHERE id = $1 LIMIT 1`, [cid]);
+  const contract = cRes.rows[0];
+  if (!contract) throw httpErr('Contract not found', 404);
+  if (user.id !== contract.client_id && user.id !== contract.freelancer_id) {
+    throw httpErr('Not authorized to view contract review', 403);
+  }
+
+  const rRes = await db.query(
+    `SELECT r.id, r.contract_id, r.reviewer_id, r.reviewee_id, r.rating, r.comment, r.created_at,
+            u.name AS reviewer_name
+     FROM reviews r
+     JOIN users u ON u.id = r.reviewer_id
+     WHERE r.contract_id = $1 AND r.reviewer_id = $2
+     ORDER BY r.created_at DESC, r.id DESC
+     LIMIT 1`,
+    [cid, user.id]
+  );
+  const row = rRes.rows[0];
+  if (!row) return { review: null };
+  return {
+    review: {
+      id: row.id,
+      contractId: row.contract_id,
+      reviewerId: row.reviewer_id,
+      revieweeId: row.reviewee_id,
+      reviewerName: row.reviewer_name || 'User',
+      rating: Number(row.rating),
+      comment: row.comment || '',
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
+    },
+  };
+}
+
+export async function submitContractReviewInDb(contractId, user, payload) {
+  const db = getDbPool();
+  const cid = parseInt(contractId, 10);
+  if (isNaN(cid)) throw httpErr('Invalid contract ID', 400);
+
+  const cRes = await db.query(
+    `SELECT c.*, p.title AS project_title
+     FROM contracts c
+     JOIN projects p ON p.id = c.project_id
+     WHERE c.id = $1
+     LIMIT 1`,
+    [cid]
+  );
+  const contract = cRes.rows[0];
+  if (!contract) throw httpErr('Contract not found', 404);
+  if (user.id !== contract.client_id && user.id !== contract.freelancer_id) {
+    throw httpErr('Only contract participants can submit a review', 403);
+  }
+
+  const rating = parseInt(payload?.rating, 10);
+  if (isNaN(rating) || rating < 1 || rating > 5) {
+    throw httpErr('Please select a rating between 1 and 5 stars', 400);
+  }
+  const comment = String(payload?.comment || '').trim();
+  const revieweeId = user.id === contract.client_id ? contract.freelancer_id : contract.client_id;
+
+  const existing = await db.query(
+    `SELECT id FROM reviews WHERE contract_id = $1 AND reviewer_id = $2 ORDER BY id DESC LIMIT 1`,
+    [cid, user.id]
+  );
+
+  let savedRow;
+  let isNew = false;
+  if (existing.rows.length > 0) {
+    const upd = await db.query(
+      `UPDATE reviews SET rating = $1, comment = $2 WHERE id = $3 RETURNING *`,
+      [rating, comment || null, existing.rows[0].id]
+    );
+    savedRow = upd.rows[0];
+  } else {
+    isNew = true;
+    const ins = await db.query(
+      `INSERT INTO reviews (reviewer_id, reviewee_id, contract_id, rating, comment, created_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
+       RETURNING *`,
+      [user.id, revieweeId, cid, rating, comment || null]
+    );
+    savedRow = ins.rows[0];
+  }
+
+  if (isNew) {
+    await createNotification(db, {
+      userId: revieweeId,
+      title: 'New Work Review Received',
+      content: `${user.name || 'Client'} left a ${rating}-star review for "${contract.project_title}".`,
+      type: 'contract_review',
+      linkUrl: user.id === contract.client_id ? `/freelancer/profile` : `/client/dashboard`,
+      projectId: contract.project_id,
+      contractId: cid,
+    }).catch(() => {});
+  }
+
+  return {
+    review: {
+      id: savedRow.id,
+      contractId: savedRow.contract_id,
+      reviewerId: savedRow.reviewer_id,
+      revieweeId: savedRow.reviewee_id,
+      reviewerName: user.name || 'Client',
+      rating: Number(savedRow.rating),
+      comment: savedRow.comment || '',
+      createdAt: savedRow.created_at ? new Date(savedRow.created_at).toISOString() : new Date().toISOString(),
+    },
+  };
 }

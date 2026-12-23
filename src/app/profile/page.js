@@ -124,7 +124,7 @@ export default function Profile() {
                         className="w-16 border-b border-gray-300 focus:outline-none focus:border-[#00B47D]"
                       />
                     ) : (
-                      `$${user.profile?.hourly_rate || '0'}`
+                      `₹${user.profile?.hourly_rate || '0'}`
                     )}/hr
                   </div>
                   <div className="text-xs font-semibold text-[#A0A4AB] mt-1">Total Earnings</div>
@@ -282,7 +282,7 @@ export default function Profile() {
                           <p className="text-[11px] text-[#A0A4AB] font-medium mt-1">{item.date}</p>
                         </div>
                         <div className="flex items-center gap-2 text-xs font-bold text-gray-700">
-                          <span className="text-gray-400 text-lg">🏷️</span> ${item.price}
+                          <span className="text-gray-400 text-lg">🏷️</span> ₹{item.price}
                         </div>
                       </div>
                       

@@ -4,7 +4,6 @@ import { Skeleton, SkeletonRegion, ChatThreadSkeleton } from '@/components/Skele
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   Check,
@@ -21,6 +20,10 @@ import { api } from '@/lib/api';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import AiAirOrb from '@/components/AiAirOrb';
+import ClientShellNav from '@/components/ClientShellNav';
+import FreelancerShellNav from '@/components/FreelancerShellNav';
+import AdminShellNav from '@/components/AdminShellNav';
+import ClientAiActionCard from '@/components/ai/ClientAiActionCard';
 
 const EASE_OUT_EXPO = [0.22, 1, 0.36, 1];
 
@@ -176,25 +179,24 @@ export default function FullAiChatPage() {
 
   const isClient = user?.role?.toLowerCase() === 'client';
   const displayName = user?.full_name || user?.name || 'there';
-  const backHref = isClient ? '/client/find-freelancers' : '/freelancer/find-projects';
 
   const quickPrompts = isClient
     ? [
         {
-          title: 'Find AI Specialists',
-          prompt: 'Recommend verified AI specialists currently available to hire',
+          title: 'Post a Project',
+          prompt: 'Create a project for a Next.js e-commerce website with Razorpay payments, budget 50k',
         },
         {
-          title: 'Review Notifications',
-          prompt: 'Summarize my unread notifications',
+          title: 'Shortlist Proposals',
+          prompt: 'Show proposals so I can shortlist the best candidates',
         },
         {
-          title: 'Open Projects Snapshot',
-          prompt: 'Show currently open platform projects',
+          title: 'Sign Contracts',
+          prompt: 'Show contracts waiting for my signature',
         },
         {
-          title: 'Draft Project Brief',
-          prompt: 'Help me write a clear project scope for a Next.js engineer',
+          title: 'Pay & Complete',
+          prompt: 'Review submitted work and pay my milestones',
         },
       ]
     : [
@@ -275,6 +277,7 @@ export default function FullAiChatPage() {
         role: 'assistant',
         content: res.content,
         suggestedProjects: res.suggestedProjects || [],
+        clientAction: res.clientAction || null,
         createdAt: res.createdAt || new Date().toISOString(),
       };
       setLatestAnimatedId(assistantMsg.id);
@@ -342,7 +345,9 @@ export default function FullAiChatPage() {
       }
       if (!user) setUser(activeUser);
 
-      await Promise.all(
+      // allSettled: a project whose mandatory requirements the freelancer does not
+      // meet is refused by the server without failing the rest of the batch.
+      const results = await Promise.allSettled(
         proposalTargets.map((proj) => {
           const personalizedCover =
             proposalTargets.length > 1
@@ -357,12 +362,21 @@ export default function FullAiChatPage() {
         })
       );
 
-      const newlyAppliedIds = proposalTargets.map((p) => p.id);
+      const accepted = proposalTargets.filter((_, i) => results[i].status === 'fulfilled');
+      const refused = proposalTargets
+        .map((proj, i) => ({ proj, res: results[i] }))
+        .filter(({ res }) => res.status === 'rejected');
+      refused.forEach(({ proj, res }) => {
+        toast.error(`${proj.title}: ${res.reason?.message || 'Failed to submit proposal'}`, { duration: 6000 });
+      });
+      if (accepted.length === 0) return;
+
+      const newlyAppliedIds = accepted.map((p) => p.id);
       setSubmittedProjectIds((prev) => Array.from(new Set([...prev, ...newlyAppliedIds])));
       setBatchSuccessCount(newlyAppliedIds.length);
 
       // Persist & show applied jobs directly inside the AI chat thread
-      const appliedPayload = proposalTargets.map((proj) => ({
+      const appliedPayload = accepted.map((proj) => ({
         id: proj.id,
         title: proj.title,
         proposedPrice: parseFloat(proposalBids[proj.id]) || proj.budget || 500,
@@ -389,7 +403,7 @@ export default function FullAiChatPage() {
         }
       } else {
         const fallbackLines = appliedPayload
-          .map((p) => `• **${p.title}** — $${Number(p.proposedPrice || 0).toLocaleString()} · ${p.delivery}`)
+          .map((p) => `• **${p.title}** — ₹${Number(p.proposedPrice || 0).toLocaleString()} · ${p.delivery}`)
           .join('\n');
         setMessages((prev) => [
           ...prev,
@@ -529,23 +543,24 @@ export default function FullAiChatPage() {
           })
         )}
       </div>
-
-      {/* Bottom Back Link */}
-      <div className="p-3 border-t border-gray-200/70">
-        <Link
-          href={backHref}
-          className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-gray-600 hover:text-emerald-700 hover:bg-white transition-colors"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Back to Workspace
-        </Link>
-      </div>
     </div>
   );
 
   return (
     <>
-      <div className="h-[calc(100vh-77px)] bg-white flex overflow-hidden">
+      <div className="h-[calc(100dvh-76px)] lg:pl-[112px] bg-white flex flex-col overflow-hidden">
+      {user && (
+        <div className="px-4 pt-2 lg:p-0 shrink-0">
+          {user.role?.toLowerCase() === 'client' ? (
+            <ClientShellNav />
+          ) : user.role?.toLowerCase() === 'admin' ? (
+            <AdminShellNav />
+          ) : (
+            <FreelancerShellNav />
+          )}
+        </div>
+      )}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Desktop Left Sidebar: + New Chat & History */}
         <AnimatePresence initial={false}>
           {isLeftOpen && (
@@ -644,7 +659,9 @@ export default function FullAiChatPage() {
                         Hi {displayName}, what can I help you explore?
                       </h2>
                       <p className="text-sm text-gray-500 font-medium max-w-md mx-auto">
-                        Ask for matching jobs, draft tailored proposals, or send proposals to multiple open jobs right from this chat.
+                        {isClient
+                          ? 'Post projects, shortlist proposals, sign contracts, pay milestones and complete projects right from this chat.'
+                          : 'Ask for matching jobs, draft tailored proposals, or send proposals to multiple open jobs right from this chat.'}
                       </p>
                     </div>
                   </div>
@@ -709,6 +726,10 @@ export default function FullAiChatPage() {
                                 animateReveal={msg.id === latestAnimatedId}
                                 onProgress={scrollToBottom}
                               />
+
+                              {isClient && msg.clientAction && (
+                                <ClientAiActionCard action={msg.clientAction} user={user} />
+                              )}
 
                               {/* Interactive Suggested Projects + Batch Proposal Sending */}
                               {msg.suggestedProjects?.length > 0 && (
@@ -871,7 +892,7 @@ export default function FullAiChatPage() {
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask Marketplace AI about jobs, or ask to apply to projects together..."
+                placeholder={isClient ? 'Ask AI to post a project, shortlist proposals, sign contracts or pay milestones…' : 'Ask Marketplace AI about jobs, or ask to apply to projects together...'}
                 className="flex-1 bg-[#F5F7F8] focus:bg-white text-gray-800 placeholder-gray-400 text-sm font-medium rounded-full px-5 py-3.5 outline-none border border-transparent focus:border-emerald-500 transition-all"
               />
               <motion.button
@@ -887,6 +908,7 @@ export default function FullAiChatPage() {
             </form>
           </div>
         </div>
+      </div>
       </div>
 
       {/* Batch / Multi-Job Proposal Modal directly inside /ai */}
@@ -988,7 +1010,7 @@ export default function FullAiChatPage() {
                   <div className="flex-1 overflow-y-auto p-6 space-y-5">
                     <div className="space-y-2.5">
                       <label className="block text-xs font-medium text-gray-600">
-                        Selected Projects & Proposed Price ($)
+                        Selected Projects & Proposed Price (₹)
                       </label>
                       {proposalTargets.map((proj) => (
                         <div

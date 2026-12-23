@@ -159,7 +159,7 @@ export default function AdminControlCenterPage() {
             },
             {
               label: 'Confirmed Volume',
-              value: loading ? '…' : `$${Number(s.payments?.confirmed_volume || 0).toLocaleString()}`,
+              value: loading ? '…' : `₹${Number(s.payments?.confirmed_volume || 0).toLocaleString()}`,
               sub: `${s.payments?.total ?? 0} ledger records`,
               href: '/admin/transactions',
               Icon: WalletIcon,
@@ -275,7 +275,7 @@ export default function AdminControlCenterPage() {
                     <StatusBadge status={pr.status} />
                   </div>
                   <p className="text-[11.5px] text-gray-500 mt-0.5">
-                    {pr.freelancer_name} → {pr.client_name} · ${Number(pr.proposed_price || 0).toLocaleString()}
+                    {pr.freelancer_name} → {pr.client_name} · ₹{Number(pr.proposed_price || 0).toLocaleString()}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">

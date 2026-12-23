@@ -44,8 +44,8 @@ const formatDate = (iso) =>
 
 const formatBudget = (p) =>
   p.budgetType === 'hourly' && p.hourlyMin && p.hourlyMax
-    ? `$${p.hourlyMin}–$${p.hourlyMax}/hr`
-    : `$${Number(p.budget || 0).toLocaleString()}`;
+    ? `₹${p.hourlyMin}–₹${p.hourlyMax}/hr`
+    : `₹${Number(p.budget || 0).toLocaleString()}`;
 
 function StatusPill({ status }) {
   const s = STATUS_STYLE[status] || { label: status, cls: 'bg-gray-100 text-gray-700' };
@@ -371,9 +371,12 @@ export default function ClientProjectsPage() {
               {filtered.map((p) => {
                 const isStarred = starred.includes(p.id);
                 const isChecked = selected.includes(p.id);
-                const contractMatch = contracts.find((c) => c.projectId === p.id);
-                const acceptedMatch = proposals.find((prop) => prop.projectId === p.id && prop.status === 'accepted');
-                const freelancer = contractMatch || acceptedMatch || null;
+                // Only a selected (hired) freelancer is shown — the most recent one if several.
+                const latest = (rows) =>
+                  rows.reduce((best, r) => (!best || Number(r.id) > Number(best.id) ? r : best), null);
+                const freelancer =
+                  latest(contracts.filter((c) => c.projectId === p.id)) ||
+                  latest(proposals.filter((prop) => prop.projectId === p.id && prop.status === 'accepted'));
 
                 return (
                   <div
@@ -420,7 +423,7 @@ export default function ClientProjectsPage() {
                         <p className="text-[11.5px] text-gray-400 truncate">
                           {freelancer?.freelancerName
                             ? `Hired: ${freelancer.freelancerName}`
-                            : `${p.proposalCount} proposal${p.proposalCount === 1 ? '' : 's'}`}
+                            : 'In review'}
                         </p>
                       </div>
                     </div>

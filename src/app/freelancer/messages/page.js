@@ -9,12 +9,20 @@ import { readPageCache, writePageCache } from '@/lib/pageCache';
 import DirectChat, { prefetchDirectChat } from '@/components/workflow/DirectChat';
 
 const LIST_REFRESH_MS = 12000;
-const PAGE_KEY = 'messages:unified:list';
+// WhatsApp-style time: "1:18 AM" today, "Yesterday", weekday this week, else "12 Dec".
+function formatChatTime(iso) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const now = new Date();
+  const startOfDay = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((startOfDay(now) - startOfDay(d)) / 86400000);
+  if (days <= 0) return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return d.toLocaleDateString('en-GB', { weekday: 'short' });
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
 
-const formatBadgeStatus = (raw) => {
-  if (!raw) return '';
-  return String(raw).replace(/_/g, ' ');
-};
+const PAGE_KEY = 'messages:unified:list';
 
 function MessagesContent() {
   const searchParams = useSearchParams();
@@ -190,7 +198,9 @@ function MessagesContent() {
       });
     }
 
-    return items;
+    // Most recent conversation first; chats with no messages yet go last.
+    const ts = (i) => (i.lastMessageAt ? new Date(i.lastMessageAt).getTime() : 0);
+    return items.sort((a, b) => ts(b) - ts(a));
   }, [conversations, projectDiscussions, rolePrefix, targetProjectId, targetPartnerId, targetProposalId]);
 
   // Apply URL deep-link query params once per navigation, without snapping back on list updates
@@ -340,10 +350,10 @@ function MessagesContent() {
 
   return (
     <div className="pb-2 h-full min-h-0 flex-1 flex flex-col overflow-hidden">
-      <div className="bg-white flex-1 min-h-0 h-full flex flex-col md:flex-row gap-6 overflow-hidden">
+      <div className="bg-white flex-1 min-h-0 h-full flex flex-col md:flex-row gap-4 overflow-hidden">
         {/* Column 1: List of Chats */}
         <aside
-          className={`w-full md:w-[295px] xl:w-[320px] shrink-0 flex flex-col min-h-0 h-full md:pr-3 md:border-r border-gray-100 bg-white overflow-hidden ${
+          className={`w-full md:w-[320px] lg:w-[350px] xl:w-[360px] shrink-0 flex flex-col min-h-0 h-full md:pr-3 md:border-r border-gray-100 bg-white overflow-hidden ${
             chatOpenOnMobile ? 'hidden md:flex' : 'flex'
           }`}
         >
@@ -370,7 +380,7 @@ function MessagesContent() {
             ) : (
               filteredItems.map((item) => {
                 const active = activeItem?.itemKey === item.itemKey;
-                const badgeLabel = item.offerStatus || item.contractStatus;
+                const unread = item.unreadCount > 0 && !active;
                 return (
                   <button
                     key={item.itemKey}
@@ -389,27 +399,32 @@ function MessagesContent() {
                     </span>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[13px] font-medium text-gray-900 truncate">
+                        <span className={`text-[13px] truncate ${unread ? 'font-semibold text-gray-900' : 'font-medium text-gray-900'}`}>
                           {item.partnerName}
                         </span>
-                        {item.unreadCount > 0 && !active && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-medium shrink-0">
-                            {item.unreadCount}
+                        {item.lastMessageAt && (
+                          <span className={`text-[10.5px] shrink-0 tabular-nums ${unread ? 'text-emerald-600 font-medium' : 'text-gray-400'}`}>
+                            {formatChatTime(item.lastMessageAt)}
                           </span>
                         )}
                       </div>
                       <p className="text-[11.5px] text-gray-500 truncate">
                         {item.projectTitle || item.partnerTitle}
                       </p>
-                      {badgeLabel && (
-                        <div className="flex flex-wrap items-center gap-1 mt-1">
-                          <span className="px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-700 text-[10px] font-medium capitalize">
-                            {formatBadgeStatus(badgeLabel)}
-                          </span>
+                      {(item.lastMessage || unread) && (
+                        <div className="flex items-center justify-between gap-2 mt-1">
+                          <p className={`text-[11px] truncate ${unread ? 'text-gray-700 font-medium' : 'text-gray-400'}`}>
+                            {item.lastMessage || ''}
+                          </p>
+                          {unread && (
+                            <span
+                              aria-label={`${item.unreadCount} unread`}
+                              className="min-w-5 h-5 px-1.5 rounded-full bg-emerald-500 text-white text-[10.5px] font-semibold flex items-center justify-center shrink-0 tabular-nums"
+                            >
+                              {item.unreadCount > 99 ? '99+' : item.unreadCount}
+                            </span>
+                          )}
                         </div>
-                      )}
-                      {item.lastMessage && (
-                        <p className="text-[11px] text-gray-400 truncate mt-1">{item.lastMessage}</p>
                       )}
                     </div>
                   </button>

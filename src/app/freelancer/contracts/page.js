@@ -74,7 +74,7 @@ export default function FreelancerContracts() {
           sortDate: c.startDate || c.createdAt,
           dateLabel: formatListDate(c.startDate || c.createdAt),
           amount: Number(c.agreedPrice || 0),
-          amountLabel: `${c.currency || 'USD'} ${Number(c.agreedPrice || 0).toLocaleString()}`,
+          amountLabel: `${c.currency || 'INR'} ${Number(c.agreedPrice || 0).toLocaleString()}`,
           statusKey: c.status,
           statusLabel: CONTRACT_STATUS_LABELS[c.status] || String(c.status || '').replace(/_/g, ' '),
           href: needsAction ? `/freelancer/contracts/${c.id}/review` : `/freelancer/contracts/${c.id}`,

@@ -267,7 +267,7 @@ export default function FreelancerDashboard() {
 
           <div className="relative z-10 flex items-end justify-between gap-2">
             <p className="text-[26px] font-semibold text-white leading-none tabular-nums tracking-tight">
-              ${confirmedTotal.toLocaleString()}
+              ₹{confirmedTotal.toLocaleString()}
             </p>
             <span className="w-8 h-8 rounded-full bg-white/15 text-white group-hover:bg-emerald-400 group-hover:text-black flex items-center justify-center transition-colors shrink-0">
               <ArrowUpRightIcon weight="bold" className="w-4 h-4" aria-hidden="true" />
@@ -333,7 +333,7 @@ export default function FreelancerDashboard() {
                 {/* Y-axis labels */}
                 <div className="flex flex-col justify-between text-[11px] font-medium text-gray-400 tabular-nums pb-7 select-none w-12 text-right shrink-0">
                   {yTicks.map((tick, idx) => (
-                    <span key={idx}>${tick.toLocaleString()}</span>
+                    <span key={idx}>₹{tick.toLocaleString()}</span>
                   ))}
                 </div>
 
@@ -376,11 +376,11 @@ export default function FreelancerDashboard() {
                               >
                                 <p className="font-medium text-white mb-0.5">{item.fullLabel}</p>
                                 <p className="text-emerald-300 tabular-nums">
-                                  Confirmed: ${item.confirmed.toLocaleString()}
+                                  Confirmed: ₹{item.confirmed.toLocaleString()}
                                 </p>
                                 {item.pending > 0 && (
                                   <p className="text-amber-300 tabular-nums">
-                                    {chartMode === 'project' ? 'Remaining' : 'Pending'}: ${item.pending.toLocaleString()}
+                                    {chartMode === 'project' ? 'Remaining' : 'Pending'}: ₹{item.pending.toLocaleString()}
                                   </p>
                                 )}
                               </div>
@@ -545,7 +545,7 @@ export default function FreelancerDashboard() {
                             </div>
                           </td>
                           <td className="py-3.5 pr-4 font-medium text-gray-900 tabular-nums whitespace-nowrap">
-                            ${Number(app.bidAmount || 0).toLocaleString()}
+                            ₹{Number(app.bidAmount || 0).toLocaleString()}
                           </td>
                           <td className="py-3.5 pr-4 whitespace-nowrap">
                             <span className="inline-flex items-center gap-1.5 text-[12.5px] text-gray-600">
@@ -583,7 +583,7 @@ export default function FreelancerDashboard() {
               </Link>
             </div>
             <p className="text-[12px] text-gray-500 mb-4">
-              ${confirmedTotal.toLocaleString()} confirmed · ${Math.max(0, contractedTotal - confirmedTotal).toLocaleString()} remaining
+              ₹{confirmedTotal.toLocaleString()} confirmed · ${Math.max(0, contractedTotal - confirmedTotal).toLocaleString()} remaining
             </p>
 
             {contracts.length === 0 ? (
@@ -628,10 +628,10 @@ export default function FreelancerDashboard() {
 
                         <div className="text-right shrink-0">
                           <p className="text-[14px] font-medium text-gray-900 tabular-nums">
-                            ${Number(c.agreedPrice || 0).toLocaleString()}
+                            ₹{Number(c.agreedPrice || 0).toLocaleString()}
                           </p>
                           <p className="text-[11px] text-gray-400">
-                            Paid ${Number(c.confirmedValue || 0).toLocaleString()}
+                            Paid ₹{Number(c.confirmedValue || 0).toLocaleString()}
                           </p>
                         </div>
                       </div>

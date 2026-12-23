@@ -106,7 +106,7 @@ export function generateContractPdfBuffer(contractData) {
   const freelancerInfo = contractData.freelancerDetails || {};
   const milestones = contractData.milestones || [];
   const acceptances = contractData.acceptances || [];
-  const currency = contractData.currency || 'USD';
+  const currency = contractData.currency || 'INR';
   const totalPrice = Number(contractData.totalPrice || 0);
 
   drawText(marginX, y, 'FREELANCE SERVICE AGREEMENT', 'F2', 16, [0.06, 0.09, 0.12]);

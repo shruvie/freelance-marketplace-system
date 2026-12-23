@@ -164,7 +164,7 @@ function ClientProposalsContent() {
                   <p className="text-[13px] text-gray-500">
                     {prop.freelancerTitle}
                     {prop.freelancerLocation ? ` · ${prop.freelancerLocation}` : ''}
-                    {prop.freelancerHourlyRate ? ` · Profile rate $${prop.freelancerHourlyRate}/hr` : ''}
+                    {prop.freelancerHourlyRate ? ` · Profile rate ₹${prop.freelancerHourlyRate}/hr` : ''}
                   </p>
                   <p className="text-[13px] font-medium text-emerald-700">
                     Project: {prop.projectTitle}
@@ -173,7 +173,7 @@ function ClientProposalsContent() {
 
                 <div className="md:text-right shrink-0">
                   <p className="text-[20px] font-medium text-gray-900">
-                    ${prop.proposedPrice.toLocaleString()}
+                    ₹{prop.proposedPrice.toLocaleString()}
                   </p>
                   <p className="text-[12px] text-gray-500 inline-flex items-center gap-1">
                     <Clock className="w-3.5 h-3.5" /> {prop.estimatedDelivery || 'Standard delivery'}

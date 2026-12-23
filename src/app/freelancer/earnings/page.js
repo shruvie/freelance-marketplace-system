@@ -3,10 +3,11 @@ import { SkeletonRegion, TableSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, Clock, CreditCard, Info, ShieldCheck } from 'lucide-react';
+import { ArrowUpRightIcon, HandCoinsIcon, ReceiptIcon, SealCheckIcon } from '@phosphor-icons/react';
 import { api } from '@/lib/api';
 import { readPageCache, writePageCache } from '@/lib/pageCache';
 import StatusBadge from '@/components/workflow/StatusBadge';
+import PayoutAccountCard from '@/components/PayoutAccountCard';
 import toast from 'react-hot-toast';
 
 const formatDate = (iso) =>
@@ -17,7 +18,7 @@ const PAGE_KEY = 'freelancer:earnings';
 export default function FreelancerEarningsPage() {
   const [cached] = useState(() => readPageCache(PAGE_KEY));
   const [payments, setPayments] = useState(cached?.payments ?? []);
-  const [summary, setSummary] = useState(cached?.summary ?? { agreed: 0, confirmed: 0, pending: 0 });
+  const [summary, setSummary] = useState(cached?.summary ?? { agreed: 0, confirmed: 0 });
   const [loading, setLoading] = useState(!cached);
   const [busyId, setBusyId] = useState(null);
 
@@ -31,13 +32,11 @@ export default function FreelancerEarningsPage() {
       const rows = [];
       let agreed = 0;
       let confirmed = 0;
-      let pending = 0;
       for (const ws of workspaces) {
         if (!ws?.contract) continue;
         agreed += Number(ws.closureSummary?.agreedAmount || 0);
         confirmed += Number(ws.closureSummary?.confirmedAmount || 0);
         for (const p of ws.payments || []) {
-          if (p.confirmationStatus === 'pending_confirmation') pending += Number(p.amount || 0);
           rows.push({
             ...p,
             projectTitle: ws.contract.projectTitle,
@@ -46,8 +45,10 @@ export default function FreelancerEarningsPage() {
         }
       }
       setPayments(rows);
-      setSummary({ agreed, confirmed, pending });
-      writePageCache(PAGE_KEY, { payments: rows, summary: { agreed, confirmed, pending } });
+      // Newest payment first
+      rows.sort((a, b) => new Date(b.paymentDate || 0).getTime() - new Date(a.paymentDate || 0).getTime());
+      setSummary({ agreed, confirmed });
+      writePageCache(PAGE_KEY, { payments: rows, summary: { agreed, confirmed } });
     } catch (err) {
       if (err?.message !== 'Not authenticated') {
         toast.error(err.message || 'Failed to load payment records');
@@ -76,48 +77,38 @@ export default function FreelancerEarningsPage() {
 
   return (
     <div className="space-y-6 pb-8">
-      {/* Real Summary Strip matching Client Payments */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white border border-gray-200/80 rounded-2xl p-5">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[12.5px] font-medium text-gray-500">Total Contracted Value</span>
-            <CreditCard className="w-4 h-4 text-emerald-600" />
+      {/* Two money cards + payout details, same card style as the freelancer dashboard */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {[
+          { label: 'Total Contracted Value', value: summary.agreed, Icon: HandCoinsIcon, color: 'text-blue-500', valueCls: 'text-gray-900' },
+          { label: 'Confirmed Received', value: summary.confirmed, Icon: SealCheckIcon, color: 'text-emerald-600', valueCls: 'text-emerald-700' },
+        ].map(({ label, value, Icon, color, valueCls }) => (
+          <div key={label} className="bg-white border border-gray-200/80 rounded-2xl p-5">
+            <div className="flex items-center gap-2.5 mb-5">
+              <Icon weight="fill" className={`w-6 h-6 shrink-0 ${color}`} aria-hidden="true" />
+              <span className="text-[14px] font-medium text-gray-900">{label}</span>
+            </div>
+            <p className={`text-[26px] font-semibold leading-none tabular-nums ${valueCls}`}>
+              ₹{Number(value || 0).toLocaleString()}
+            </p>
           </div>
-          <p className="text-[24px] font-medium text-gray-900">${summary.agreed.toLocaleString()}</p>
-        </div>
-
-        <div className="bg-white border border-gray-200/80 rounded-2xl p-5">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[12.5px] font-medium text-gray-500">Confirmed Received</span>
-            <ShieldCheck className="w-4 h-4 text-emerald-600" />
-          </div>
-          <p className="text-[24px] font-medium text-emerald-700">${summary.confirmed.toLocaleString()}</p>
-        </div>
-
-        <div className="bg-white border border-gray-200/80 rounded-2xl p-5">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-[12.5px] font-medium text-gray-500">Pending Your Confirmation</span>
-            <Clock className="w-4 h-4 text-amber-600" />
-          </div>
-          <p className="text-[24px] font-medium text-amber-700">${summary.pending.toLocaleString()}</p>
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 flex items-start gap-2.5 text-xs text-amber-900">
-        <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-        <span>
-          MVP Payment Tracking: This ledger tracks direct external payments (UPI, bank transfers). The platform does not process or hold funds. Always confirm receipt only after funds clear your account.
-        </span>
+        ))}
+        <PayoutAccountCard />
       </div>
 
       <div className="bg-white border border-gray-200/80 rounded-2xl p-6">
+        <div className="flex items-center gap-2.5 mb-2">
+          <ReceiptIcon weight="fill" className="w-5 h-5 text-gray-700" aria-hidden="true" />
+          <h2 className="text-[15px] font-medium text-gray-900">Payments</h2>
+          {payments.length > 0 && <span className="text-[12.5px] text-gray-400">({payments.length})</span>}
+        </div>
         {loading ? (
           <SkeletonRegion label="Loading payments"><TableSkeleton bare rows={4} cols={4} /></SkeletonRegion>
         ) : payments.length === 0 ? (
           <div className="p-10 rounded-xl bg-[#F5F7F8] border border-gray-200/80 text-center space-y-2">
-            <p className="text-[15px] font-medium text-gray-900">No external payments recorded yet</p>
+            <p className="text-[15px] font-medium text-gray-900">No payments yet</p>
             <p className="text-[13px] text-gray-500">
-              When a client records a direct UPI or bank transfer on an active contract, the transaction receipt appears here.
+              Payments from your clients appear here once they pay a milestone.
             </p>
           </div>
         ) : (
@@ -148,6 +139,12 @@ export default function FreelancerEarningsPage() {
                     </td>
                     <td className="py-3.5 pr-4 font-medium text-gray-900 tabular-nums">
                       {p.currency} {Number(p.amount).toLocaleString()}
+                      {p.freelancerAmount != null && (
+                        <span className="block text-[11.5px] font-normal text-gray-500">
+                          You get {p.currency} {Number(p.freelancerAmount).toLocaleString()} · fee {Number(p.platformFee || 0).toLocaleString()}
+                          {p.splitStatus === 'pending_vendor' ? ' · held until payout account is set up' : ''}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3.5 pr-4">
                       <StatusBadge status={p.confirmationStatus} />
@@ -176,10 +173,10 @@ export default function FreelancerEarningsPage() {
                           </>
                         )}
                         <Link
-                          href={`/freelancer/contracts/${p.contractId}?tab=payments`}
+                          href={`/freelancer/contracts/${p.contractId}`}
                           className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#F5F7F8] hover:bg-gray-200/70 text-[11.5px] font-medium text-gray-700"
                         >
-                          Contract <ArrowUpRight className="w-3 h-3" />
+                          Contract <ArrowUpRightIcon weight="bold" className="w-3 h-3" />
                         </Link>
                       </div>
                     </td>

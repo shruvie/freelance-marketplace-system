@@ -3,9 +3,11 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import AuthShell from '@/components/AuthShell';
+import EmailOtpVerify from '@/components/EmailOtpVerify';
 import { motion } from 'framer-motion';
 import { api } from '@/lib/api';
-import { Eye, EyeOff } from 'lucide-react';
+import { Check, Eye, EyeOff } from 'lucide-react';
+import { normalizeEmail, passwordChecks, validateEmail, validateFullName, validatePassword } from '@/lib/auth-validation';
 import toast from 'react-hot-toast';
 
 import { useGoogleLogin } from '@react-oauth/google';
@@ -17,6 +19,17 @@ export default function Register() {
   const [role, setRole] = useState('freelancer');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [touched, setTouched] = useState({ name: false, email: false, password: false });
+  const [verify, setVerify] = useState(null); // { email, sent } once the account exists
+
+  const nameError = validateFullName(fullName);
+  const emailError = validateEmail(email);
+  const pwContext = { email, fullName };
+  const passwordError = validatePassword(password, pwContext);
+  const checks = passwordChecks(password, pwContext);
+  const touch = (k) => setTouched((t) => ({ ...t, [k]: true }));
+  const fieldBorder = (err, isTouched) =>
+    err && isTouched ? 'border-red-400 focus:border-red-500' : 'border-gray-300 focus:border-[#34C759]';
 
   const roles = [
     { id: 'freelancer', label: 'Freelancer' },
@@ -57,21 +70,39 @@ export default function Register() {
     },
   });
 
-  const handleRegister = async (e) => {
-    e.preventDefault();
-    setLoading(true);
+  const handleVerified = async (result) => {
     try {
-      // 1. Register the user
-      await api.auth.register(email, password, fullName, role);
-      // 2. Automatically log them in so we have a token
-      const data = await api.auth.login(email, password);
-      localStorage.setItem('token', data.access_token);
-      
-      toast.success('Account created successfully!');
-      // 3. Send them to the onboarding screen
+      // Verification returns a session directly; fall back to a password login only if it didn't.
+      if (!result?.access_token) {
+        const data = await api.auth.login(verify.email, password);
+        localStorage.setItem('token', data.access_token);
+      }
+      toast.success('Email verified. Welcome to Freloz!');
       setTimeout(() => {
         window.location.href = '/onboarding';
-      }, 1000);
+      }, 600);
+    } catch (err) {
+      toast.error(err.message || 'Verified, but sign-in failed. Please log in.');
+      window.location.href = '/login';
+    }
+  };
+
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setTouched({ name: true, email: true, password: true });
+    const firstError = nameError || emailError || passwordError;
+    if (firstError) {
+      toast.error(firstError);
+      return;
+    }
+    const cleanEmail = normalizeEmail(email);
+    setLoading(true);
+    try {
+      // 1. Create the account (unverified); the server emails a 6-digit code.
+      const created = await api.auth.register(cleanEmail, password, fullName.trim().replace(/\s+/g, ' '), role);
+      // 2. Show the code screen; login happens once the email is verified.
+      setVerify({ email: cleanEmail, sent: created?.otpSent !== false });
+      if (created?.otpSent === false) toast.error('We couldn’t send the code. Tap “Send code” to try again.');
     } catch (err) {
       const msg = err.message === 'Failed to fetch'
         ? 'Unable to connect to server. Please check your connection or backend.'
@@ -83,6 +114,16 @@ export default function Register() {
 
   return (
     <AuthShell imageSrc="/login/signup_img.jpg">
+      {verify ? (
+        <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="max-w-md w-full mx-auto">
+          <EmailOtpVerify
+            email={verify.email}
+            codeSent={verify.sent}
+            onVerified={handleVerified}
+            onBack={() => setVerify(null)}
+          />
+        </motion.div>
+      ) : (
         <motion.div
           initial={{ opacity: 0, x: 20 }}
           animate={{ opacity: 1, x: 0 }}
@@ -124,10 +165,15 @@ export default function Register() {
                   type="text"
                   required
                   value={fullName}
+                  maxLength={60}
+                  autoComplete="name"
                   onChange={(e) => setFullName(e.target.value)}
-                  className="block w-full py-2 border-b border-gray-300 focus:border-[#34C759] bg-transparent transition-all sm:text-sm outline-none text-gray-900 placeholder-gray-400"
+                  onBlur={() => touch('name')}
+                  aria-invalid={Boolean(nameError && touched.name)}
+                  className={`block w-full py-2 border-b ${fieldBorder(nameError, touched.name)} bg-transparent transition-all sm:text-sm outline-none text-gray-900 placeholder-gray-400`}
                   placeholder="John Doe"
                 />
+                {nameError && touched.name && <p className="mt-1.5 text-xs text-red-500">{nameError}</p>}
               </div>
 
               <div>
@@ -138,10 +184,17 @@ export default function Register() {
                   type="email"
                   required
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="block w-full py-2 border-b border-gray-300 focus:border-[#34C759] bg-transparent transition-all sm:text-sm outline-none text-gray-900 placeholder-gray-400"
+                  maxLength={254}
+                  autoComplete="email"
+                  inputMode="email"
+                  spellCheck={false}
+                  onChange={(e) => setEmail(e.target.value.replace(/\s/g, ''))}
+                  onBlur={() => touch('email')}
+                  aria-invalid={Boolean(emailError && touched.email)}
+                  className={`block w-full py-2 border-b ${fieldBorder(emailError, touched.email)} bg-transparent transition-all sm:text-sm outline-none text-gray-900 placeholder-gray-400`}
                   placeholder="you@example.com"
                 />
+                {emailError && touched.email && <p className="mt-1.5 text-xs text-red-500">{emailError}</p>}
               </div>
             </div>
 
@@ -154,8 +207,14 @@ export default function Register() {
                   type={showPassword ? "text" : "password"}
                   required
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="block w-full py-2 border-b border-gray-300 focus:border-[#34C759] bg-transparent transition-all sm:text-sm outline-none pr-10 text-gray-900 placeholder-gray-400"
+                  maxLength={64}
+                  autoComplete="new-password"
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (e.target.value) touch('password');
+                  }}
+                  aria-invalid={Boolean(passwordError && touched.password)}
+                  className={`block w-full py-2 border-b ${fieldBorder(passwordError, touched.password)} bg-transparent transition-all sm:text-sm outline-none pr-10 text-gray-900 placeholder-gray-400`}
                   placeholder="••••••••"
                 />
                 <button
@@ -170,6 +229,27 @@ export default function Register() {
                   )}
                 </button>
               </div>
+              {touched.password && (
+                <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5">
+                  {checks.map((c) => (
+                    <li
+                      key={c.id}
+                      className={`flex items-center gap-1.5 text-xs transition-colors ${
+                        c.ok ? 'text-[#2EB350]' : 'text-gray-400'
+                      }`}
+                    >
+                      <span
+                        className={`w-3.5 h-3.5 rounded-full flex items-center justify-center shrink-0 ${
+                          c.ok ? 'bg-[#34C759] text-white' : 'border border-gray-300'
+                        }`}
+                      >
+                        {c.ok && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
+                      </span>
+                      {c.label}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             <button
@@ -226,6 +306,7 @@ export default function Register() {
             </Link>
           </p>
         </motion.div>
+      )}
     </AuthShell>
   );
 }

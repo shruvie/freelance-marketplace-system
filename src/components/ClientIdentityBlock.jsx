@@ -9,17 +9,17 @@ export function formatProjectBudget(project) {
   if (isHourly) {
     if (project.hourlyMin && project.hourlyMax) {
       return {
-        primary: `$${Number(project.hourlyMin).toLocaleString()} – $${Number(project.hourlyMax).toLocaleString()}/hr`,
+        primary: `₹${Number(project.hourlyMin).toLocaleString()} – ₹${Number(project.hourlyMax).toLocaleString()}/hr`,
         secondary: 'Hourly Rate',
       };
     }
     return {
-      primary: `$${Number(project.budget ?? project.price ?? 0).toLocaleString()}/hr`,
+      primary: `₹${Number(project.budget ?? project.price ?? 0).toLocaleString()}/hr`,
       secondary: 'Hourly Rate',
     };
   }
   return {
-    primary: `$${Number(project.budget ?? project.price ?? 0).toLocaleString()}`,
+    primary: `₹${Number(project.budget ?? project.price ?? 0).toLocaleString()}`,
     secondary: 'Fixed Price',
   };
 }

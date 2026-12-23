@@ -129,7 +129,7 @@ export default function ClientProfilePage() {
             <CreditCard className="w-4 h-4 text-emerald-600" />
           </div>
           <p className="text-[24px] font-medium text-gray-900">
-            ${Number(stats.totalSpent || 0).toLocaleString()}
+            ₹{Number(stats.totalSpent || 0).toLocaleString()}
           </p>
         </div>
       </div>

@@ -65,9 +65,12 @@ function OfferSentCard({ msg, isMe, activeOffer, onOpenOffer }) {
     (activeOffer?.id && meta.offer_id === activeOffer.id ? activeOffer.currentVersion : null) ||
     (!meta.offer_id ? activeOffer?.currentVersion : null);
 
-  const currency = meta.currency || matchedVersion?.currency || 'USD';
+  const currency = meta.currency || matchedVersion?.currency || 'INR';
   const totalPrice = meta.total_price ?? matchedVersion?.totalPrice ?? null;
   const milestonesCount = meta.milestones_count ?? matchedVersion?.milestones?.length ?? null;
+  const isSingleDelivery =
+    matchedVersion?.milestones?.length === 1 &&
+    matchedVersion?.milestones?.[0]?.title === 'Full Project Delivery';
   const startDate = meta.estimated_start_date || matchedVersion?.estimatedStartDate || null;
   const deadline = meta.completion_deadline || matchedVersion?.completionDeadline || null;
   const paymentArrangement = meta.payment_arrangement || matchedVersion?.paymentArrangement || null;
@@ -125,7 +128,9 @@ function OfferSentCard({ msg, isMe, activeOffer, onOpenOffer }) {
             <div className="flex items-center gap-2">
               <Layers className="w-3.5 h-3.5 text-gray-500 shrink-0" />
               <span>
-                {milestonesCount} milestone{milestonesCount === 1 ? '' : 's'}
+                {isSingleDelivery
+                  ? 'Single completion delivery'
+                  : `${milestonesCount} milestone${milestonesCount === 1 ? '' : 's'}`}
               </span>
             </div>
           )}

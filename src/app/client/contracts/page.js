@@ -148,7 +148,7 @@ export default function ClientContractsPage() {
           sortDate: c.startDate || c.createdAt,
           dateLabel: formatListDate(c.startDate || c.createdAt),
           amount: Number(c.agreedAmount || 0),
-          amountLabel: `${c.currency || 'USD'} ${Number(c.agreedAmount || 0).toLocaleString()}`,
+          amountLabel: `${c.currency || 'INR'} ${Number(c.agreedAmount || 0).toLocaleString()}`,
           statusKey: c.status,
           statusLabel: CONTRACT_STATUS_LABELS[c.status] || String(c.status || '').replace(/_/g, ' '),
           href: needsReview ? `/client/contracts/${c.id}/review` : `/client/contracts/${c.id}`,

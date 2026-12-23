@@ -32,7 +32,7 @@ export default function FreelancerMilestonesPage() {
           rows.push({
             ...ms,
             projectTitle: ws.contract.projectTitle,
-            currency: ws.contract.currency || 'USD',
+            currency: ws.contract.currency || 'INR',
             clientName: ws.contract.client?.name || 'Client',
             contractStatus: ws.contract.status,
           });

@@ -14,7 +14,7 @@ export default function LayoutWrapper({ children }) {
     setHasToken(Boolean(typeof window !== 'undefined' && localStorage.getItem('token')));
   }, [pathname]);
 
-  const isAuthPage = ['/login', '/register', '/onboarding'].includes(pathname);
+  const isAuthPage = ['/login', '/register', '/forgot-password', '/onboarding'].includes(pathname);
   const isWorkspaceRoute = Boolean(
     pathname?.startsWith('/client') ||
       pathname?.startsWith('/freelancer') ||

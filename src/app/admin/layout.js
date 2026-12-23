@@ -2,9 +2,11 @@
 
 import { motion } from 'framer-motion';
 import AdminShellNav from '@/components/AdminShellNav';
+import AdminGate from '@/components/admin/AdminGate';
 
 export default function AdminLayout({ children }) {
   return (
+    <AdminGate>
     <div className="min-h-[calc(100dvh-76px)] bg-white lg:pl-[112px]">
       <div className="mx-auto max-w-[1400px] px-6 pt-2 pb-6">
         <AdminShellNav />
@@ -20,5 +22,6 @@ export default function AdminLayout({ children }) {
         </main>
       </div>
     </div>
+    </AdminGate>
   );
 }
