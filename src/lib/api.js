@@ -62,6 +62,66 @@ export const getHeaders = () => {
 export const api = {
   auth: {
     clearCache: clearAuthCache,
+    sendOtp: async (email) => {
+      const res = await fetch(`${API_URL}/auth/send-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data.detail || 'Could not send code');
+        if (data.retryAfter) err.retryAfter = data.retryAfter;
+        throw err;
+      }
+      return data;
+    },
+    forgotPassword: async (email) => {
+      const res = await fetch(`${API_URL}/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data.detail || 'Could not send code');
+        if (data.retryAfter) err.retryAfter = data.retryAfter;
+        throw err;
+      }
+      return data;
+    },
+    resetPassword: async (email, code, password) => {
+      const res = await fetch(`${API_URL}/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code, password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Could not reset password');
+      if (typeof window !== 'undefined' && data.access_token) {
+        clearAuthCache();
+        _memCache.clear();
+        localStorage.setItem('token', data.access_token);
+        if (data.refresh_token) localStorage.setItem('refresh_token', data.refresh_token);
+      }
+      return data;
+    },
+    verifyOtp: async (email, code) => {
+      const res = await fetch(`${API_URL}/auth/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'Verification failed');
+      if (typeof window !== 'undefined' && data.access_token) {
+        clearAuthCache();
+        _memCache.clear();
+        localStorage.setItem('token', data.access_token);
+        if (data.refresh_token) localStorage.setItem('refresh_token', data.refresh_token);
+      }
+      return data;
+    },
     login: async (email, password) => {
       clearAuthCache();
       _memCache.clear();
@@ -76,7 +136,9 @@ export const api = {
       });
       if (!res.ok) {
         const error = await res.json().catch(() => ({}));
-        throw new Error(error.detail || 'Login failed');
+        const err = new Error(error.detail || 'Login failed');
+        if (error.code) err.code = error.code;
+        throw err;
       }
       const data = await res.json();
       if (typeof window !== 'undefined' && data?.refresh_token) {
@@ -407,11 +469,24 @@ export const api = {
       });
       if (!res.ok) {
         const error = await res.json().catch(() => ({}));
-        throw new Error(error.detail || 'Failed to submit proposal');
+        const err = new Error(error.detail || 'Failed to submit proposal');
+        if (error.suitability) err.suitability = error.suitability;
+        throw err;
       }
       invalidateCache('projects:');
       invalidateCache('proposals:');
       invalidateCache('ws:');
+      return res.json();
+    },
+    // Rule-based suitability check: mandatory skills + experience level.
+    checkEligibility: async (projectId) => {
+      const res = await fetch(`${API_URL}/projects/${projectId}/eligibility`, {
+        headers: getHeaders()
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.detail || 'Could not check eligibility');
+      }
       return res.json();
     }
   },
@@ -488,9 +563,13 @@ export const api = {
         return res.json();
       });
     },
-    getThread: async (userId, partnerId) => {
+    // peek: load without marking the messages as read (background pre-loading)
+    getThread: async (userId, partnerId, { peek = false } = {}) => {
       if (!userId || !partnerId) return [];
-      const res = await fetch(`${API_URL}/messages/thread?user_id=${userId}&partner_id=${partnerId}`, { headers: getHeaders() });
+      const res = await fetch(
+        `${API_URL}/messages/thread?user_id=${userId}&partner_id=${partnerId}${peek ? '&mark_read=0' : ''}`,
+        { headers: getHeaders() }
+      );
       if (!res.ok) throw new Error('Failed to fetch message thread');
       return res.json();
     },
@@ -743,10 +822,11 @@ export const api = {
       }
       return res.json();
     },
-    getProjectDiscussion: async (projectId, { proposalId = null, freelancerId = null } = {}) => {
+    getProjectDiscussion: async (projectId, { proposalId = null, freelancerId = null, peek = false } = {}) => {
       const qs = new URLSearchParams();
       if (proposalId) qs.append('proposal_id', proposalId);
       if (freelancerId) qs.append('freelancer_id', freelancerId);
+      if (peek) qs.append('mark_read', '0');
       const qStr = qs.toString() ? `?${qs.toString()}` : '';
       const res = await fetch(`${API_URL}/discussions/projects/${projectId}${qStr}`, { headers: getHeaders() });
       if (!res.ok) {
@@ -1027,6 +1107,29 @@ export const api = {
       invalidateCache('ws:');
       return res.json();
     },
+    getReview: async (contractId) => {
+      const res = await fetch(`${API_URL}/contracts/${contractId}/review`, {
+        headers: getHeaders(),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to load contract review');
+      }
+      return res.json();
+    },
+    submitReview: async (contractId, payload) => {
+      const res = await fetch(`${API_URL}/contracts/${contractId}/review`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to submit review');
+      }
+      invalidateCache('ws:');
+      return res.json();
+    },
   },
   milestones: {
     getById: async (milestoneId) => {
@@ -1048,6 +1151,30 @@ export const api = {
       }
       invalidateCache('ws:');
       return res.json();
+    },
+    // Uploads one deliverable file straight to storage; returns { name, url, size, type }.
+    uploadDeliverable: async (file) => {
+      if (!file) throw new Error('No file selected');
+      if (file.size > 25 * 1024 * 1024) throw new Error('Files must be 25 MB or smaller');
+      const res = await fetch(`${API_URL}/milestones/deliverable-upload`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify({ file_name: file.name }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Could not start upload');
+      }
+      const { uploadUrl, fields } = await res.json();
+      const form = new FormData();
+      Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+      form.append('file', file);
+      const uploaded = await fetch(uploadUrl, { method: 'POST', body: form });
+      const data = await uploaded.json().catch(() => ({}));
+      if (!uploaded.ok || !data.secure_url) {
+        throw new Error(data.error?.message || 'File upload failed');
+      }
+      return { name: file.name, url: data.secure_url, size: file.size, type: file.type || null };
     },
     submit: async (milestoneId, payload) => {
       const res = await fetch(`${API_URL}/milestones/${milestoneId}/submit`, {
@@ -1085,6 +1212,28 @@ export const api = {
         throw new Error(err.detail || 'Failed to complete milestone');
       }
       invalidateCache('ws:');
+      return res.json();
+    },
+  },
+  payouts: {
+    getAccount: async () => {
+      const res = await fetch(`${API_URL}/payouts/account`, { headers: getHeaders() });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to load payout account');
+      }
+      return res.json();
+    },
+    saveAccount: async (payload) => {
+      const res = await fetch(`${API_URL}/payouts/account`, {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to save payout account');
+      }
       return res.json();
     },
   },

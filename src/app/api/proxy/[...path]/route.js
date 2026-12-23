@@ -30,6 +30,7 @@ import {
   deleteMilestoneInDb,
   completeContractInDb,
   createProposalInDb,
+  checkProposalEligibilityInDb,
   toggleProposalShortlistInDb,
   getDbPool 
 } from '@/lib/db';
@@ -42,9 +43,13 @@ import {
   startOnboardingInDb,
   updateOnboardingStepInDb,
   completeOnboardingInDb,
+  sessionAfterEmailVerification,
+  resetPasswordWithOtpInDb,
 } from '@/lib/auth-server';
 import { handleWorkflowProxy } from '@/lib/workflow-proxy';
 import { createProfileMediaUpload } from '@/lib/profile-media';
+import { createDeliverableUpload } from '@/lib/deliverable-files';
+import { sendPasswordResetOtp, sendVerificationOtp, verifyEmailOtp } from '@/lib/email-otp';
 
 const BACKEND_URL = (process.env.BACKEND_API_URL || 'https://freelance-marketplace-backend-1.onrender.com/api').replace(/\/$/, '');
 
@@ -86,7 +91,7 @@ async function handle(req, { params }) {
         headers: { 'Content-Type': 'application/json' },
       });
     } catch (err) {
-      return new Response(JSON.stringify({ detail: err.message || 'Login failed' }), {
+      return new Response(JSON.stringify({ detail: err.message || 'Login failed', code: err.code || undefined }), {
         status: err.status || 400,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -102,6 +107,7 @@ async function handle(req, { params }) {
         password: body.password,
         fullName: body.full_name || body.name,
         role: body.role || 'freelancer',
+        clientIp: getClientIp(req),
       });
       return new Response(JSON.stringify(created), {
         status: 200,
@@ -109,6 +115,75 @@ async function handle(req, { params }) {
       });
     } catch (err) {
       return new Response(JSON.stringify({ detail: err.message || 'Registration failed' }), {
+        status: err.status || 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 0b-ii. Email OTP: POST /api/proxy/auth/send-otp  { email }
+  if (req.method === 'POST' && targetPath === 'auth/send-otp') {
+    try {
+      const body = await req.json().catch(() => ({}));
+      const result = await sendVerificationOtp(body.email, { ip: getClientIp(req) });
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Could not send code', retryAfter: err.retryAfter }), {
+        status: err.status || 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 0b-iii. Email OTP: POST /api/proxy/auth/verify-otp  { email, code }
+  if (req.method === 'POST' && targetPath === 'auth/verify-otp') {
+    try {
+      const body = await req.json().catch(() => ({}));
+      const result = await verifyEmailOtp(body.email, body.code);
+      const tokens = await sessionAfterEmailVerification(body.email).catch(() => null);
+      return new Response(JSON.stringify({ ...result, ...(tokens || {}) }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Verification failed' }), {
+        status: err.status || 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 0b-iv. Forgot password: POST /api/proxy/auth/forgot-password  { email }
+  if (req.method === 'POST' && targetPath === 'auth/forgot-password') {
+    try {
+      const body = await req.json().catch(() => ({}));
+      const result = await sendPasswordResetOtp(body.email, { ip: getClientIp(req) });
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Could not send code', retryAfter: err.retryAfter }), {
+        status: err.status || 400,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  // 0b-v. Reset password: POST /api/proxy/auth/reset-password  { email, code, password }
+  if (req.method === 'POST' && targetPath === 'auth/reset-password') {
+    try {
+      const body = await req.json().catch(() => ({}));
+      const tokens = await resetPasswordWithOtpInDb({ email: body.email, code: body.code, password: body.password });
+      return new Response(JSON.stringify({ reset: true, ...(tokens || {}) }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Could not reset password' }), {
         status: err.status || 400,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -298,6 +373,29 @@ async function handle(req, { params }) {
       });
     } catch (err) {
       console.error('Error fetching project detail from DB:', err);
+    }
+  }
+
+  // 1b-ii. Intercept GET /api/proxy/projects/:id/eligibility (rule-based suitability check for the signed-in freelancer)
+  if (req.method === 'GET' && /^projects\/\d+\/eligibility$/.test(targetPath)) {
+    try {
+      const authed = await getUserFromAuthHeader(req.headers.get('authorization')).catch(() => null);
+      if (!authed?.id) {
+        return new Response(JSON.stringify({ detail: 'Please sign in to check eligibility' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const result = await checkProposalEligibilityInDb(parseInt(targetPath.split('/')[1], 10), authed.id);
+      return new Response(JSON.stringify(result), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Could not check eligibility' }), {
+        status: err.status || 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
   }
 
@@ -629,7 +727,9 @@ async function handle(req, { params }) {
       if (denied) return denied;
 
       if (partnerId && userId) {
-        const thread = await fetchThreadMessagesFromDb(userId, partnerId);
+        const thread = await fetchThreadMessagesFromDb(userId, partnerId, {
+          markRead: url.searchParams.get('mark_read') !== '0',
+        });
         return new Response(JSON.stringify(thread), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -843,6 +943,36 @@ async function handle(req, { params }) {
     }
   }
 
+  // 5j. Signed upload for milestone deliverable files (freelancers only)
+  if (req.method === 'POST' && targetPath === 'milestones/deliverable-upload') {
+    try {
+      const user = await getUserFromAuthHeader(req.headers.get('authorization'));
+      if (!user) {
+        return new Response(JSON.stringify({ detail: 'Could not validate credentials' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (user.role !== 'freelancer') {
+        return new Response(JSON.stringify({ detail: 'Only freelancers can upload deliverables' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      const body = await req.json().catch(() => ({}));
+      const upload = createDeliverableUpload(user.id, body.file_name);
+      return new Response(JSON.stringify(upload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    } catch (err) {
+      return new Response(JSON.stringify({ detail: err.message || 'Could not start upload' }), {
+        status: err.status || 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
   // 5k. Signed upload for profile images (photo, banner, project screenshots)
   if (req.method === 'POST' && targetPath === 'users/profile-media/upload') {
     try {
@@ -900,7 +1030,10 @@ async function handle(req, { params }) {
     } catch (err) {
       console.error('Error creating proposal in DB:', err);
       return new Response(
-        JSON.stringify({ detail: err.message || 'Failed to submit proposal' }),
+        JSON.stringify({
+          detail: err.message || 'Failed to submit proposal',
+          ...(err.suitability ? { suitability: err.suitability } : {}),
+        }),
         {
           status: err.status || 400,
           headers: { 'Content-Type': 'application/json' },
@@ -962,6 +1095,12 @@ async function handle(req, { params }) {
       headers: { 'Content-Type': 'application/json' },
     });
   }
+}
+
+
+function getClientIp(req) {
+  const fwd = req.headers.get('x-forwarded-for');
+  return (fwd ? fwd.split(',')[0] : req.headers.get('x-real-ip') || '').trim().slice(0, 64) || null;
 }
 
 export const GET = handle;

@@ -1,7 +1,7 @@
 'use client';
 import { SkeletonRegion, DetailSkeleton } from '@/components/Skeleton';
 
-import { useState, useEffect, use } from 'react';
+import { useState, useEffect, useRef, use } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Link from 'next/link';
 import {
@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import ClientIdentityBlock, { formatProjectBudget } from '@/components/ClientIdentityBlock';
+import EligibilityNotice, { useEligibility } from '@/components/EligibilityNotice';
 import toast from 'react-hot-toast';
 
 const EASE_OUT_EXPO = [0.22, 1, 0.36, 1];
@@ -53,6 +54,29 @@ export default function ProjectDetailsPage({ params }) {
   const [reportDetails, setReportDetails] = useState('');
   const [reportSending, setReportSending] = useState(false);
   const [reportSent, setReportSent] = useState(false);
+
+  // A refused submission (server-side suitability check) replaces the preview result,
+  // so the requirements box always shows what the server said was missing.
+  const [refusal, setRefusal] = useState(null);
+  const [flashRequirements, setFlashRequirements] = useState(false);
+  const requirementsRef = useRef(null);
+  const showRequirements = () => {
+    setFlashRequirements(true);
+    requestAnimationFrame(() =>
+      requirementsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    );
+    setTimeout(() => setFlashRequirements(false), 1600);
+  };
+
+  // Rule-based suitability check, only for signed-in freelancers who have not applied yet.
+  const isFreelancer = String(user?.role || '').toLowerCase() === 'freelancer';
+  const eligibility = useEligibility(project?.id, isFreelancer && !alreadyApplied);
+  const shownEligibility =
+    refusal && project && refusal.projectId === project.id
+      ? { status: 'done', result: refusal.result, eligible: false }
+      : eligibility;
+  const notEligible = shownEligibility.eligible === false;
+  const mandatorySet = new Set((project?.mandatorySkills || []).map((s) => s.toLowerCase()));
 
   useEffect(() => {
     async function load() {
@@ -105,6 +129,10 @@ export default function ProjectDetailsPage({ params }) {
 
   const handleOpenProposal = () => {
     if (!project) return;
+    if (notEligible) {
+      showRequirements();
+      return;
+    }
     setProposalCover('');
     setProposalSuccess(false);
     setShowProposalForm(true);
@@ -136,6 +164,12 @@ export default function ProjectDetailsPage({ params }) {
       );
       toast.success('Proposal submitted successfully!');
     } catch (err) {
+      if (err.suitability) {
+        setRefusal({ projectId: project.id, result: err.suitability });
+        setShowProposalForm(false);
+        showRequirements();
+        return;
+      }
       toast.error(err.message || 'Failed to submit proposal');
     } finally {
       setProposalSending(false);
@@ -311,6 +345,7 @@ export default function ProjectDetailsPage({ params }) {
                         className="px-3.5 py-1.5 bg-emerald-50/70 text-emerald-700 text-xs font-medium rounded-full"
                       >
                         {skill}
+                        {mandatorySet.has(skill.toLowerCase()) && ' · Mandatory'}
                       </span>
                     ))}
                   </div>
@@ -368,7 +403,7 @@ export default function ProjectDetailsPage({ params }) {
                         </div>
                         <h3 className="text-base font-medium text-gray-900">Proposal Submitted!</h3>
                         <p className="text-xs text-gray-600">
-                          Your proposal (${proposalBid}, {proposalDelivery}) is now under review.
+                          Your proposal (₹{proposalBid}, {proposalDelivery}) is now under review.
                         </p>
                         <Link
                           href="/freelancer/applications"
@@ -392,7 +427,7 @@ export default function ProjectDetailsPage({ params }) {
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           <div>
                             <label className="block text-xs font-medium text-gray-600 mb-1.5">
-                              Proposed Price ($)
+                              Proposed Price (₹)
                             </label>
                             <input
                               type="number"
@@ -462,6 +497,13 @@ export default function ProjectDetailsPage({ params }) {
                 <div className="w-full py-3 px-4 bg-emerald-50 text-emerald-700 rounded-xl text-sm font-medium text-center">
                   Proposal Submitted ✓
                 </div>
+              ) : notEligible ? (
+                <button
+                  disabled
+                  className="w-full py-3 px-4 bg-gray-100 text-gray-400 rounded-xl text-sm font-medium cursor-not-allowed"
+                >
+                  Requirements not met
+                </button>
               ) : (
                 <button
                   onClick={handleOpenProposal}
@@ -469,6 +511,16 @@ export default function ProjectDetailsPage({ params }) {
                 >
                   Submit Proposal
                 </button>
+              )}
+              {!alreadyApplied && (
+              <div
+                        ref={requirementsRef}
+                        className={`rounded-xl transition-shadow duration-300 ${
+                          flashRequirements ? 'ring-2 ring-amber-400 ring-offset-2' : ''
+                        }`}
+                      >
+                        <EligibilityNotice eligibility={shownEligibility} />
+                      </div>
               )}
 
               <div className="grid grid-cols-2 gap-3">
@@ -582,7 +634,7 @@ export default function ProjectDetailsPage({ params }) {
                     {client.hiresCount > 0 ? ` • ${client.hiresCount} hires` : ''}
                   </div>
                   {client.totalSpent !== null && client.totalSpent > 0 && (
-                    <div>${Number(client.totalSpent).toLocaleString()} total spent</div>
+                    <div>₹{Number(client.totalSpent).toLocaleString()} total spent</div>
                   )}
                   {client.memberSince && (
                     <div className="text-gray-400">Member since {client.memberSince}</div>

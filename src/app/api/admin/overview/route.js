@@ -20,6 +20,9 @@ export async function GET(req) {
     if (!currentUser) {
       return NextResponse.json({ detail: 'Authentication required' }, { status: 401 });
     }
+    if (String(currentUser.role || '').toLowerCase() !== 'admin') {
+      return NextResponse.json({ detail: 'Admin access required' }, { status: 403 });
+    }
 
     const db = getDbPool();
 
@@ -126,7 +129,10 @@ export async function GET(req) {
         db,
         `SELECT pay.id, pay.contract_id, pay.milestone_id, pay.amount, pay.currency,
                 pay.payment_method, pay.payment_reference, pay.confirmation_status, pay.status,
-                pay.payment_date, pay.created_at,
+                pay.confirmation_note, pay.payment_date, pay.created_at,
+                to_jsonb(pay) ->> 'platform_fee' AS platform_fee,
+                to_jsonb(pay) ->> 'freelancer_amount' AS freelancer_amount,
+                to_jsonb(pay) ->> 'split_status' AS split_status,
                 pj.title AS project_title, m.title AS milestone_title
          FROM payments pay
          LEFT JOIN contracts c ON c.id = pay.contract_id
@@ -138,7 +144,7 @@ export async function GET(req) {
       safeQuery(
         db,
         `SELECT r.id, r.project_id, r.reporter_id, r.reason, r.details, r.created_at,
-                pj.title AS project_title, u.name AS reporter_name
+                pj.title AS project_title, pj.status AS project_status, u.name AS reporter_name
          FROM project_reports r
          LEFT JOIN projects pj ON pj.id = r.project_id
          LEFT JOIN users u ON u.id = r.reporter_id

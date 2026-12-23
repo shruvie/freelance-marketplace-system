@@ -80,7 +80,7 @@ const sections = [
     body: (
       <>
         <p>
-          Payments made through the Platform are processed by our third-party payment provider (Razorpay). Freloz does not
+          Payments made through the Platform are processed by our third-party payment provider (Cashfree). Each payment is split: the freelancer receives 90% and the Platform keeps a 10% service fee. Freloz does not
           store your full card or bank details. You agree to that provider&apos;s terms when you pay or receive payment.
         </p>
         <ul>

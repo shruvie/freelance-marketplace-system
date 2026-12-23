@@ -118,7 +118,7 @@ export default function ClientMilestonesPage() {
                 </div>
 
                 <div className="flex items-center gap-4 shrink-0">
-                  <span className="text-[17px] font-medium text-gray-900">${m.amount.toLocaleString()}</span>
+                  <span className="text-[17px] font-medium text-gray-900">₹{m.amount.toLocaleString()}</span>
                   {m.status !== 'paid' ? (
                     <button
                       type="button"
@@ -176,7 +176,7 @@ export default function ClientMilestonesPage() {
                 />
               </div>
               <div>
-                <label className="block text-[12.5px] font-medium text-gray-700 mb-1">Amount (USD)</label>
+                <label className="block text-[12.5px] font-medium text-gray-700 mb-1">Amount (₹)</label>
                 <input
                   type="number"
                   min="10"

@@ -184,7 +184,7 @@ export default function ClientDashboard() {
           { label: 'Posted Projects', value: stats.totalProjects, href: '/client/projects', Icon: BriefcaseIcon, color: 'text-blue-500' },
           { label: 'Proposals Received', value: stats.totalProposals, href: '/client/proposals', Icon: TrayIcon, color: 'text-violet-500' },
           { label: 'Active Contracts', value: stats.activeContracts, href: '/client/contracts', Icon: HandshakeIcon, color: 'text-orange-500' },
-          { label: 'Total Spend', value: `$${Number(stats.totalSpent || 0).toLocaleString()}`, href: '/client/payments', Icon: WalletIcon, color: 'text-emerald-500' },
+          { label: 'Total Spend', value: `₹${Number(stats.totalSpent || 0).toLocaleString()}`, href: '/client/payments', Icon: WalletIcon, color: 'text-emerald-500' },
         ].map(({ label, value, href, Icon, color }) => (
           <button
             key={label}
@@ -241,11 +241,12 @@ export default function ClientDashboard() {
                       </thead>
                       <tbody className="divide-y divide-gray-100 text-[13.5px]">
                         {projects.slice(0, 6).map((proj, idx) => {
-                          const contractMatch = contracts.find(c => c.projectId === proj.id);
-                          const acceptedMatch = proposals.find(p => p.projectId === proj.id && p.status === 'accepted');
-                          const applicantMatch = proposals.find(p => p.projectId === proj.id);
-                          const assigned = contractMatch || acceptedMatch || applicantMatch || null;
-                          const isApplicantOnly = !contractMatch && !acceptedMatch && Boolean(applicantMatch);
+                          // Only a selected (hired) freelancer is shown — the most recent one if several.
+                          const latest = (rows) =>
+                            rows.reduce((best, r) => (!best || Number(r.id) > Number(best.id) ? r : best), null);
+                          const assigned =
+                            latest(contracts.filter((c) => c.projectId === proj.id)) ||
+                            latest(proposals.filter((p) => p.projectId === proj.id && p.status === 'accepted'));
                           const freelancerName = assigned?.freelancerName || null;
                           const freelancerAvatar = assigned?.freelancerAvatar || null;
                           const st = RECENT_STATUS_STYLE[(proj.status || 'open').toLowerCase()] || {
@@ -284,17 +285,9 @@ export default function ClientDashboard() {
                                     <span className="text-[13px] font-medium text-gray-900 truncate">
                                       {freelancerName}
                                     </span>
-                                    {isApplicantOnly && (
-                                      <span className="text-[11px] text-gray-400 shrink-0">(Applicant)</span>
-                                    )}
                                   </div>
                                 ) : (
-                                  <div className="flex items-center gap-2.5">
-                                    <span className="w-8 h-8 rounded-full bg-[#F5F7F8] text-gray-400 flex items-center justify-center shrink-0">
-                                      <UserIcon className="w-4 h-4" />
-                                    </span>
-                                    <span className="text-[13px] text-gray-400">Awaiting proposals</span>
-                                  </div>
+                                  <span className="text-[13px] text-gray-400">In review</span>
                                 )}
                               </td>
                               <td className="py-3.5 pr-4 whitespace-nowrap">
@@ -330,7 +323,7 @@ export default function ClientDashboard() {
                   </Link>
                 </div>
                 <p className="text-[12px] text-gray-500 mb-4">
-                  ${Number(stats.totalSpent || 0).toLocaleString()} paid · ${Number(stats.pendingEscrow || 0).toLocaleString()} pending
+                  ₹{Number(stats.totalSpent || 0).toLocaleString()} paid · ₹{Number(stats.pendingEscrow || 0).toLocaleString()} pending
                 </p>
 
                 {billingRows.length === 0 ? (
@@ -369,7 +362,7 @@ export default function ClientDashboard() {
 
                           <div className="text-right shrink-0">
                             <p className="text-[14px] font-medium text-gray-900 tabular-nums">
-                              ${Number(row.amount || 0).toLocaleString()}
+                              ₹{Number(row.amount || 0).toLocaleString()}
                             </p>
                             <p className="text-[11px] text-gray-400">{row.date}</p>
                           </div>

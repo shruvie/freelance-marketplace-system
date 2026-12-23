@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { getDbPool } from '@/lib/db';
+import { validateEmail, validatePassword, validateFullName } from '@/lib/auth-validation';
+import { consumeOtp, ensureEmailVerificationSchema, sendVerificationOtp } from '@/lib/email-otp';
 
 const ACCESS_EXPIRE_SECONDS = (Number(process.env.ACCESS_TOKEN_EXPIRE_MINUTES) || 10080) * 60;
 const REFRESH_EXPIRE_SECONDS = (Number(process.env.REFRESH_TOKEN_EXPIRE_DAYS) || 7) * 86400;
@@ -226,9 +228,10 @@ export async function loginWithPasswordInDb({ email, password }) {
     throw err;
   }
 
+  await ensureEmailVerificationSchema();
   const db = getDbPool();
   const res = await db.query(
-    `SELECT id, email, name, hashed_password, role, is_active
+    `SELECT id, email, name, hashed_password, role, is_active, email_verified_at
      FROM users
      WHERE LOWER(email) = LOWER($1)
      ORDER BY (email = $1) DESC
@@ -246,14 +249,21 @@ export async function loginWithPasswordInDb({ email, password }) {
     err.status = 400;
     throw err;
   }
+  if (!user.email_verified_at) {
+    const err = new Error('Please verify your email to continue');
+    err.status = 403;
+    err.code = 'EMAIL_NOT_VERIFIED';
+    throw err;
+  }
 
   return issueTokenPair(user);
 }
 
-export async function registerUserInDb({ email, password, fullName, role = 'freelancer' }) {
+export async function registerUserInDb({ email, password, fullName, role = 'freelancer', clientIp = null }) {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanName = String(fullName || '').trim();
-  const cleanRole = ['client', 'freelancer', 'admin'].includes(String(role || '').toLowerCase())
+  // Admin accounts are never created through public sign-up.
+  const cleanRole = ['client', 'freelancer'].includes(String(role || '').toLowerCase())
     ? String(role).toLowerCase()
     : 'freelancer';
 
@@ -262,16 +272,40 @@ export async function registerUserInDb({ email, password, fullName, role = 'free
     err.status = 400;
     throw err;
   }
+  const invalid =
+    validateFullName(cleanName) ||
+    validateEmail(cleanEmail) ||
+    validatePassword(password, { email: cleanEmail, fullName: cleanName });
+  if (invalid) {
+    const err = new Error(invalid);
+    err.status = 400;
+    throw err;
+  }
 
+  // Must run before the insert so the one-time backfill can't mark this new account verified.
+  await ensureEmailVerificationSchema();
   const db = getDbPool();
   const existing = await db.query(
-    `SELECT id FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
+    `SELECT id, email_verified_at FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
     [cleanEmail]
   );
   if (existing.rows.length) {
-    const err = new Error('Email already registered');
-    err.status = 400;
-    throw err;
+    if (existing.rows[0].email_verified_at) {
+      const err = new Error('Email already registered');
+      err.status = 400;
+      throw err;
+    }
+    // Signed up before but never verified: resend the code instead of blocking.
+    // The stored password/name are NOT changed, so nobody can take over an unverified account.
+    let otpSent = false;
+    try {
+      await sendVerificationOtp(cleanEmail, { ip: clientIp });
+      otpSent = true;
+    } catch (err) {
+      otpSent = Boolean(err.retryAfter); // a code sent moments ago is still valid
+      if (!otpSent) console.error('Sign-up OTP resend failed:', err.message);
+    }
+    return { email: cleanEmail, otpSent, verificationRequired: true, existingUnverified: true };
   }
 
   const hashed = hashPassword(password);
@@ -284,7 +318,51 @@ export async function registerUserInDb({ email, password, fullName, role = 'free
   const userId = ins.rows[0].id;
   await db.query(`INSERT INTO profiles (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [userId]);
 
-  return getFullUserByIdOrEmail(db, { id: userId });
+  let otpSent = false;
+  try {
+    await sendVerificationOtp(cleanEmail, { ip: clientIp });
+    otpSent = true;
+  } catch (err) {
+    console.error('Sign-up OTP not sent:', err.message);
+  }
+
+  const created = await getFullUserByIdOrEmail(db, { id: userId });
+  return { ...created, otpSent, verificationRequired: true };
+}
+
+/** Sets a new password after a valid reset code, then signs the user in. */
+export async function resetPasswordWithOtpInDb({ email, code, password }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const db = getDbPool();
+  const res = await db.query(`SELECT id, name, is_active FROM users WHERE LOWER(email) = $1 LIMIT 1`, [cleanEmail]);
+  const user = res.rows[0];
+  // Check the password rules before using up the code, so a weak password doesn't cost a code.
+  const weak = validatePassword(password, { email: cleanEmail, fullName: user?.name || '' });
+  if (weak) {
+    const err = new Error(weak);
+    err.status = 400;
+    throw err;
+  }
+  await consumeOtp(cleanEmail, code, 'reset_password');
+  if (!user || !user.is_active) {
+    const err = new Error('This account can’t be reset. Contact support.');
+    err.status = 400;
+    throw err;
+  }
+  await db.query(`UPDATE users SET hashed_password = $1 WHERE id = $2`, [hashPassword(password), user.id]);
+  return sessionAfterEmailVerification(cleanEmail);
+}
+
+/** Issues a session right after a successful email OTP: owning the inbox proves identity. */
+export async function sessionAfterEmailVerification(email) {
+  const db = getDbPool();
+  const res = await db.query(
+    `SELECT id, email, role, is_active, email_verified_at FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
+    [String(email || '').trim()]
+  );
+  const user = res.rows[0];
+  if (!user || !user.is_active || !user.email_verified_at) return null;
+  return issueTokenPair(user);
 }
 
 export async function loginWithGoogleInDb({ token, role = 'freelancer' }) {
@@ -294,22 +372,34 @@ export async function loginWithGoogleInDb({ token, role = 'freelancer' }) {
     throw err;
   }
 
+  // Only accept tokens Google issued to *this* app (prevents token substitution from other sites).
+  const expectedClientId = String(process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '').trim();
+  const issuedForUs = (info) =>
+    Boolean(expectedClientId) && (info?.aud === expectedClientId || info?.azp === expectedClientId);
+
   let userInfo = null;
   try {
-    const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (resp.ok) userInfo = await resp.json();
+    const infoResp = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`);
+    if (infoResp.ok && issuedForUs(await infoResp.json())) {
+      const resp = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (resp.ok) userInfo = await resp.json();
+    }
   } catch (_) {}
 
   if (!userInfo) {
     try {
       const idResp = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`);
-      if (idResp.ok) userInfo = await idResp.json();
+      if (idResp.ok) {
+        const info = await idResp.json();
+        if (issuedForUs(info)) userInfo = info;
+      }
     } catch (_) {}
   }
 
-  if (!userInfo || !userInfo.email) {
+  const googleVerified = userInfo && (userInfo.email_verified === true || userInfo.email_verified === 'true');
+  if (!userInfo || !userInfo.email || !googleVerified) {
     const err = new Error('Invalid Google token or email not provided');
     err.status = 400;
     throw err;
@@ -321,6 +411,7 @@ export async function loginWithGoogleInDb({ token, role = 'freelancer' }) {
     ? String(role).toLowerCase()
     : 'freelancer';
 
+  await ensureEmailVerificationSchema();
   const db = getDbPool();
   const existingRes = await db.query(
     `SELECT id, email, role, is_active FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
@@ -332,8 +423,8 @@ export async function loginWithGoogleInDb({ token, role = 'freelancer' }) {
     const randomPwd = crypto.randomBytes(18).toString('base64');
     const hashed = hashPassword(randomPwd);
     const ins = await db.query(
-      `INSERT INTO users (email, name, hashed_password, role, onboarding_status, onboarding_step, is_active, is_verified, created_at)
-       VALUES ($1, $2, $3, $4, 'NOT_STARTED', 1, true, false, NOW())
+      `INSERT INTO users (email, name, hashed_password, role, onboarding_status, onboarding_step, is_active, is_verified, email_verified_at, created_at)
+       VALUES ($1, $2, $3, $4, 'NOT_STARTED', 1, true, false, NOW(), NOW())
        RETURNING id, email, role, is_active`,
       [cleanEmail, displayName, hashed, cleanRole]
     );
@@ -341,6 +432,8 @@ export async function loginWithGoogleInDb({ token, role = 'freelancer' }) {
     await db.query(`INSERT INTO profiles (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [user.id]);
   } else {
     await db.query(`INSERT INTO profiles (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [user.id]);
+    // Google has confirmed this person owns the address.
+    await db.query(`UPDATE users SET email_verified_at = COALESCE(email_verified_at, NOW()) WHERE id = $1`, [user.id]);
   }
 
   return issueTokenPair(user);

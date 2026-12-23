@@ -167,7 +167,7 @@ export default function SavedSidebar({ isOpen, onClose, user }) {
 
                         <div className="flex items-center justify-between text-xs text-gray-500 pt-1">
                           <span className="font-medium text-gray-900">
-                            {isClient ? item.hourlyRate : `$${item.price}`}
+                            {isClient ? item.hourlyRate : `₹${item.price}`}
                           </span>
                           <span className="flex items-center gap-1 text-gray-400">
                             <MapPin className="w-3 h-3" /> {item.location}

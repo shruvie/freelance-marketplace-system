@@ -1,14 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
-import { ArrowUpRight, User } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '@/lib/api';
 import ChatComposer from '@/components/workflow/ChatComposer';
 import ChatView from '@/components/workflow/ChatView';
 import ProjectChatActions from '@/components/workflow/ProjectChatActions';
-import { ProjectDetailsPanel } from '@/components/workflow/ProjectDetailsSidebar';
 
 const POLL_MS = 6000;
 
@@ -18,11 +15,12 @@ const DISCUSSION_CACHE = new Map();
 const THREAD_INFLIGHT = new Map();
 const DISCUSSION_INFLIGHT = new Map();
 
-function fetchThreadDeduped(userId, partnerId) {
+// peek: background pre-load that must not mark messages as read.
+function fetchThreadDeduped(userId, partnerId, peek = false) {
   const key = `${userId}:${partnerId}`;
   if (THREAD_INFLIGHT.has(key)) return THREAD_INFLIGHT.get(key);
   const req = api.messages
-    .getThread(userId, partnerId)
+    .getThread(userId, partnerId, { peek })
     .then((rows) => {
       const list = Array.isArray(rows) ? rows : [];
       THREAD_CACHE.set(key, list);
@@ -33,13 +31,14 @@ function fetchThreadDeduped(userId, partnerId) {
   return req;
 }
 
-function fetchDiscussionDeduped(projectId, freelancerId, proposalId = null) {
+function fetchDiscussionDeduped(projectId, freelancerId, proposalId = null, peek = false) {
   const key = `${projectId}:${freelancerId || ''}:${proposalId || ''}`;
   if (DISCUSSION_INFLIGHT.has(key)) return DISCUSSION_INFLIGHT.get(key);
   const req = api.discussions
     .getProjectDiscussion(projectId, {
       freelancerId: freelancerId || null,
       proposalId: proposalId || null,
+      peek,
     })
     .then((res) => {
       if (res) DISCUSSION_CACHE.set(key, res);
@@ -54,102 +53,20 @@ export function prefetchDirectChat(userId, partnerId, projectId = null, freelanc
   if (userId && partnerId) {
     const tKey = `${userId}:${partnerId}`;
     if (!THREAD_CACHE.has(tKey)) {
-      fetchThreadDeduped(userId, partnerId).catch(() => {});
+      fetchThreadDeduped(userId, partnerId, true).catch(() => {});
     }
   }
   if (projectId) {
     const dKey = `${projectId}:${freelancerId || ''}:${proposalId || ''}`;
     if (!DISCUSSION_CACHE.has(dKey)) {
-      fetchDiscussionDeduped(projectId, freelancerId, proposalId).catch(() => {});
+      fetchDiscussionDeduped(projectId, freelancerId, proposalId, true).catch(() => {});
     }
   }
 }
 
-function DirectContactDetailsPanel({ partner, rolePrefix }) {
-  const isFreelancerPartner = partner?.partnerRole !== 'client';
-  const profileHref = partner?.partnerId
-    ? isFreelancerPartner
-      ? `/freelancers/${partner.partnerId}`
-      : `/clients/${partner.partnerId}`
-    : null;
-  const exploreHref = rolePrefix === 'client' ? '/client/find-freelancers' : '/freelancer/find-projects';
-
-  return (
-    <div className="space-y-5">
-      <div>
-        <h2 className="text-[16px] font-medium text-gray-900">Project Details</h2>
-      </div>
-
-      <div className="flex items-start gap-3">
-        <span className="w-10 h-10 rounded-full bg-gray-200 flex items-center justify-center overflow-hidden shrink-0">
-          {partner?.partnerAvatar ? (
-            <img src={partner.partnerAvatar} alt="" className="w-full h-full object-cover" />
-          ) : (
-            <User className="w-4 h-4 text-gray-500" />
-          )}
-        </span>
-        <div className="min-w-0">
-          <h3 className="text-[16px] font-medium text-emerald-950 truncate">
-            {partner?.partnerName || 'Direct Conversation'}
-          </h3>
-          <p className="text-[12px] text-gray-500 truncate mt-0.5">
-            {partner?.partnerTitle || (isFreelancerPartner ? 'Freelancer' : 'Client')}
-          </p>
-        </div>
-      </div>
-
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-5 p-4 rounded-xl bg-[#F1F6F6] border border-gray-200/60">
-        <div>
-          <dt className="text-[11.5px] text-gray-500">Channel</dt>
-          <dd className="text-[14px] font-medium text-gray-900 mt-0.5">Direct Message</dd>
-        </div>
-        <div>
-          <dt className="text-[11.5px] text-gray-500">Participant</dt>
-          <dd className="text-[14px] font-medium text-emerald-700 mt-0.5 capitalize">
-            {partner?.partnerRole || 'member'}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-[11.5px] text-gray-500">Linked Project</dt>
-          <dd className="text-[14px] font-medium text-gray-900 mt-0.5">None yet</dd>
-        </div>
-        <div>
-          <dt className="text-[11.5px] text-gray-500">Contract Terms</dt>
-          <dd className="text-[14px] font-medium text-gray-900 mt-0.5">Pre-project</dd>
-        </div>
-      </dl>
-
-      <section className="space-y-2">
-        <h4 className="text-[13.5px] font-medium text-gray-900">About this Chat</h4>
-        <p className="p-4 rounded-xl border border-gray-200/80 text-[13px] leading-relaxed text-gray-600">
-          Direct messages stay between participants. Once a proposal is shortlisted on a project, full project details, milestones, and formal offer terms appear right here.
-        </p>
-      </section>
-
-      <div className="flex flex-wrap gap-2">
-        {profileHref && (
-          <Link
-            href={profileHref}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#EFEFEF] hover:bg-gray-200/80 text-[12.5px] font-medium text-gray-900 transition-colors"
-          >
-            View Profile <ArrowUpRight className="w-3.5 h-3.5" />
-          </Link>
-        )}
-        <Link
-          href={exploreHref}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-50 hover:bg-emerald-100 text-[12.5px] font-medium text-emerald-700 transition-colors"
-        >
-          {rolePrefix === 'client' ? 'Find Talent' : 'Find Projects'}
-        </Link>
-      </div>
-    </div>
-  );
-}
-
 /**
- * Unified 3-column chat experience used inside Messages:
- *   Center: Active conversation + composer (+ -> Attach file / Propose terms) + View offer sidebar
- *   Right: Inline Project Details panel (or participant context for direct-only chats)
+ * Chat workspace used inside Messages (2-column layout: chat list + active thread).
+ * Clicking the project name in the header opens ProjectDetailsSidebar on demand.
  */
 export default function DirectChat({
   user,
@@ -160,6 +77,7 @@ export default function DirectChat({
   onBack,
   onSent,
   className = '',
+  backHiddenClass = 'md:hidden',
 }) {
   const initialProjId = partner?.projectId ?? sharedProjects[0]?.projectId ?? null;
   const [projectId, setProjectId] = useState(initialProjId);
@@ -393,88 +311,69 @@ export default function DirectChat({
   const showInlineProjectSwitcher = sharedProjects.length > 1 && !partner?.projectId;
 
   return (
-    <div className={`flex-1 min-h-0 h-full flex flex-col lg:flex-row gap-6 overflow-hidden ${className}`}>
-      {/* Column 2: Chat Stream + Composer */}
-      <ChatView
-        className="flex-1 min-w-0 min-h-0"
-        onBack={onBack}
-        backHiddenClass="md:hidden"
-        onOpenOffer={() => setPanel('offer')}
-        person={{
-          name: headerName,
-          subtitle: headerSubtitle,
-          avatar: headerAvatar,
-          href: headerHref,
-          projectName: projectDisplayName,
-          onOpenProject: current ? () => setPanel('project') : null,
-        }}
-        actions={
-          <>
-            {showInlineProjectSwitcher && (
-              <select
-                value={projectId || ''}
-                onChange={(e) => setProjectId(Number(e.target.value))}
-                aria-label="Project for this chat"
-                className="max-w-[180px] px-3.5 py-2 rounded-full bg-white border border-gray-200 text-[13px] text-gray-800 focus:outline-none focus:border-emerald-600"
-              >
-                {sharedProjects.map((p) => (
-                  <option key={p.projectId} value={p.projectId}>
-                    {p.projectTitle}
-                  </option>
-                ))}
-              </select>
-            )}
-            {current && (
-              <ProjectChatActions
-                discussion={current}
-                rolePrefix={rolePrefix}
-                panel={panel}
-                onPanelChange={setPanel}
-                onOfferUpdated={() => {
-                  fetchDiscussionDeduped(projectId, effectiveFreelancerId, effectiveProposalId)
-                    .then((res) => res && setDiscussion(res))
+    <ChatView
+      className={className}
+      onBack={onBack}
+      backHiddenClass={backHiddenClass}
+      onOpenOffer={() => setPanel('offer')}
+      person={{
+        name: headerName,
+        subtitle: headerSubtitle,
+        avatar: headerAvatar,
+        href: headerHref,
+        projectName: projectDisplayName,
+        onOpenProject: current ? () => setPanel('project') : null,
+      }}
+      actions={
+        <>
+          {showInlineProjectSwitcher && (
+            <select
+              value={projectId || ''}
+              onChange={(e) => setProjectId(Number(e.target.value))}
+              aria-label="Project for this chat"
+              className="max-w-[180px] px-3.5 py-2 rounded-full bg-white border border-gray-200 text-[13px] text-gray-800 focus:outline-none focus:border-emerald-600"
+            >
+              {sharedProjects.map((p) => (
+                <option key={p.projectId} value={p.projectId}>
+                  {p.projectTitle}
+                </option>
+              ))}
+            </select>
+          )}
+          {current && (
+            <ProjectChatActions
+              discussion={current}
+              rolePrefix={rolePrefix}
+              panel={panel}
+              onPanelChange={setPanel}
+              onOfferUpdated={() => {
+                fetchDiscussionDeduped(projectId, effectiveFreelancerId, effectiveProposalId)
+                  .then((res) => res && setDiscussion(res))
+                  .catch(() => {});
+                if (resolvedPartnerId) {
+                  fetchThreadDeduped(user.id, resolvedPartnerId)
+                    .then((res) => setMessages(res))
                     .catch(() => {});
-                  if (resolvedPartnerId) {
-                    fetchThreadDeduped(user.id, resolvedPartnerId)
-                      .then((res) => setMessages(res))
-                      .catch(() => {});
-                  }
-                }}
-              />
-            )}
-          </>
-        }
-        messages={visibleMessages}
-        activeOffer={current?.offer || null}
-        loading={visibleMessages === null}
-        currentUserId={user.id}
-        composer={
-          (resolvedPartnerId || current?.freelancer) && (
-            <ChatComposer
-              key={`${resolvedPartnerId || current?.freelancer?.id}-${projectId || 'direct'}`}
-              recipientName={headerName}
-              onProposeTerms={current ? () => setPanel('propose') : null}
-              onSend={handleSend}
+                }
+              }}
             />
-          )
-        }
-      />
-
-      {/* Column 3: Inline Project Details */}
-      <aside className="hidden lg:block w-[300px] xl:w-[320px] shrink-0 lg:pl-4 lg:border-l border-gray-100 lg:overflow-y-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] min-h-0 bg-white">
-        {current?.project ? (
-          <ProjectDetailsPanel project={current.project} />
-        ) : projectId ? (
-          <div className="space-y-4 animate-pulse">
-            <div className="h-5 w-32 bg-gray-100 rounded" />
-            <div className="h-6 w-3/4 bg-gray-100 rounded" />
-            <div className="h-36 w-full bg-[#F1F6F6] rounded-xl" />
-            <div className="h-28 w-full bg-gray-50 rounded-xl border border-gray-100" />
-          </div>
-        ) : (
-          <DirectContactDetailsPanel partner={partner} rolePrefix={rolePrefix} />
-        )}
-      </aside>
-    </div>
+          )}
+        </>
+      }
+      messages={visibleMessages}
+      activeOffer={current?.offer || null}
+      loading={visibleMessages === null}
+      currentUserId={user.id}
+      composer={
+        (resolvedPartnerId || current?.freelancer) && (
+          <ChatComposer
+            key={`${resolvedPartnerId || current?.freelancer?.id}-${projectId || 'direct'}`}
+            recipientName={headerName}
+            onProposeTerms={current ? () => setPanel('propose') : null}
+            onSend={handleSend}
+          />
+        )
+      }
+    />
   );
 }

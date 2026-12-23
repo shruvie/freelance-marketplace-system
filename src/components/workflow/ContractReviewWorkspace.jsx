@@ -423,10 +423,12 @@ export default function ContractReviewWorkspace({ contractId, rolePrefix = '' })
               <span className="font-medium text-gray-900 block">Payment Arrangement</span>
               <p className="text-gray-600">{displayVer?.paymentArrangement}</p>
             </div>
-            <div className="p-4 rounded-xl bg-[#F5F7F8] border border-gray-200/80 space-y-1 sm:col-span-2">
-              <span className="font-medium text-gray-900 block">Revision Policy</span>
-              <p className="text-gray-600">{displayVer?.revisionPolicy}</p>
-            </div>
+            {displayVer?.revisionPolicy && (
+              <div className="p-4 rounded-xl bg-[#F5F7F8] border border-gray-200/80 space-y-1 sm:col-span-2">
+                <span className="font-medium text-gray-900 block">Revision Policy</span>
+                <p className="text-gray-600">{displayVer.revisionPolicy}</p>
+              </div>
+            )}
           </section>
 
           {/* 5. Legal & Governance Clauses */}

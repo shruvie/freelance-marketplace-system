@@ -9,17 +9,15 @@ import { api } from '@/lib/api';
 import ChatComposer from '@/components/workflow/ChatComposer';
 import ChatView from '@/components/workflow/ChatView';
 import ProjectChatActions from '@/components/workflow/ProjectChatActions';
-import { ProjectDetailsPanel } from '@/components/workflow/ProjectDetailsSidebar';
 import toast from 'react-hot-toast';
 
 const DISC_CACHE = new Map();
 
 /**
- * 3-column Project Discussion layout on dedicated discussion pages:
+ * Project Discussion layout:
  *   1) Left: List of project chats
- *   2) Center: Active conversation + composer (+ -> Attach file / Propose terms sidebar) + View offer sidebar
- *   3) Right: Inline Project Details panel
- * When `embedded` is true (Messages page), omits the duplicate left chat list & right panel so the split Messages shell owns it.
+ *   2) Right: Active conversation + composer (+ -> Attach file / Propose terms sidebar) + View offer sidebar
+ * When `embedded` is true (Messages page), omits the duplicate left chat list so the split Messages shell owns it.
  */
 export default function ProjectDiscussionWorkspace({
   projectId,
@@ -450,11 +448,6 @@ export default function ProjectDiscussionWorkspace({
         >
           {chatViewEl}
         </div>
-
-        {/* Column 3: Inline Project Details */}
-        <aside className="w-full lg:w-[300px] xl:w-[320px] shrink-0 lg:pl-4 lg:border-l border-gray-100 lg:overflow-y-auto min-h-0 bg-white">
-          <ProjectDetailsPanel project={project} />
-        </aside>
       </div>
     </div>
   );

@@ -4,7 +4,8 @@ import { SkeletonRegion, TableSkeleton } from '@/components/Skeleton';
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { getHeaders } from '@/lib/api';
-import { ArrowUpRight, Search, ShieldCheck, RefreshCw, ExternalLink } from 'lucide-react';
+import { ArrowUpRight, Search, ShieldCheck, RefreshCw, ExternalLink, Loader2 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import StatusBadge from '@/components/workflow/StatusBadge';
 
 const formatDate = (iso) =>
@@ -82,9 +83,108 @@ export function AdminAuthPrompt() {
   );
 }
 
+function ActionButton({ children, onClick, tone = 'neutral' }) {
+  const tones = {
+    neutral: 'border-gray-200/80 text-gray-700 hover:bg-[#F5F7F8]',
+    good: 'border-emerald-200 text-emerald-700 hover:bg-emerald-50',
+    danger: 'border-red-200 text-red-700 hover:bg-red-50',
+  };
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`px-2.5 py-1 rounded-lg border text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${tones[tone]}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+// Confirmation dialog for one admin action; a reason is required for the serious ones.
+function ActionDialog({ pending, onClose, onDone }) {
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!pending) return null;
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (pending.needsNote && !note.trim()) {
+      toast.error('Please give a reason');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch('/api/admin/actions', {
+        method: 'POST',
+        headers: getHeaders(),
+        body: JSON.stringify({ target: pending.target, id: pending.id, action: pending.action, note }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || 'Action failed');
+      toast.success(body.message || 'Done');
+      setNote('');
+      onDone();
+    } catch (err) {
+      toast.error(err.message || 'Action failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4" onClick={busy ? undefined : onClose}>
+      <form
+        onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md bg-white rounded-2xl p-6 space-y-4 shadow-xl"
+      >
+        <div>
+          <h3 className="text-[16px] font-medium text-gray-900">{pending.title}</h3>
+          <p className="text-[13px] text-gray-500 mt-1">{pending.description}</p>
+        </div>
+        <label className="block space-y-1.5">
+          <span className="text-[12px] font-medium text-gray-600">
+            Reason{pending.needsNote ? '' : ' (optional)'}
+          </span>
+          <textarea
+            rows={3}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={500}
+            placeholder="Shared with the people affected and kept in the activity log"
+            className="w-full rounded-xl border border-gray-200 p-3 text-[13px] outline-none focus:border-emerald-600"
+          />
+        </label>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className="px-4 py-2 rounded-xl border border-gray-200 text-[13px] font-medium text-gray-700 hover:bg-[#F5F7F8] cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className={`px-4 py-2 rounded-xl text-[13px] font-medium text-white flex items-center gap-2 cursor-pointer disabled:opacity-60 ${
+              pending.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-emerald-600 hover:bg-emerald-700'
+            }`}
+          >
+            {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+            {pending.confirmLabel}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 export default function AdminSectionView({ section }) {
   const { data, loading, authRequired, error, reload } = useAdminOverview();
   const [search, setSearch] = useState('');
+  const [pending, setPending] = useState(null);
+  const ask = (opts) => setPending(opts);
 
   const { title, emptyText, columns, rows } = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -107,7 +207,7 @@ export default function AdminSectionView({ section }) {
         return {
           title: section === 'clients' ? 'Registered Clients' : section === 'freelancers' ? 'Registered Freelancers' : 'All Marketplace Users',
           emptyText: 'No matching users found.',
-          columns: ['ID', 'Name & Email', 'Role', 'Headline / Company', 'Status', 'Joined'],
+          columns: ['ID', 'Name & Email', 'Role', 'Headline / Company', 'Status', 'Joined', 'Actions'],
           rows: list.map((u) => ({
             key: `u-${u.id}`,
             cells: [
@@ -118,8 +218,47 @@ export default function AdminSectionView({ section }) {
               </div>,
               <StatusBadge key="role" status={String(u.role || '').toLowerCase()} label={u.role} />,
               u.company_name || u.title || '—',
-              <StatusBadge key="st" status={u.is_active ? 'active' : 'cancelled'} label={u.onboarding_status || 'ACTIVE'} />,
+              <div key="st" className="flex flex-wrap gap-1">
+                <StatusBadge status={u.is_active ? 'active' : 'cancelled'} label={u.is_active ? 'Active' : 'Suspended'} />
+                {u.is_verified && <StatusBadge status="completed" label="Verified" />}
+              </div>,
               formatDate(u.created_at),
+              String(u.role || '').toLowerCase() === 'admin' ? (
+                '—'
+              ) : (
+                <div key="act" className="flex flex-wrap gap-1.5">
+                  {u.is_active ? (
+                    <ActionButton
+                      tone="danger"
+                      onClick={() =>
+                        ask({ target: 'user', id: u.id, action: 'suspend', danger: true, needsNote: true, confirmLabel: 'Suspend',
+                          title: `Suspend ${u.name}?`, description: 'They will be signed out and cannot sign in until reactivated.' })
+                      }
+                    >
+                      Suspend
+                    </ActionButton>
+                  ) : (
+                    <ActionButton
+                      tone="good"
+                      onClick={() =>
+                        ask({ target: 'user', id: u.id, action: 'reactivate', confirmLabel: 'Reactivate',
+                          title: `Reactivate ${u.name}?`, description: 'They will be able to sign in again.' })
+                      }
+                    >
+                      Reactivate
+                    </ActionButton>
+                  )}
+                  <ActionButton
+                    onClick={() =>
+                      ask({ target: 'user', id: u.id, action: u.is_verified ? 'unverify' : 'verify', confirmLabel: u.is_verified ? 'Remove' : 'Verify',
+                        title: u.is_verified ? `Remove verification from ${u.name}?` : `Verify ${u.name}?`,
+                        description: u.is_verified ? 'The verified badge will be removed from their account.' : 'Their account will show as verified.' })
+                    }
+                  >
+                    {u.is_verified ? 'Unverify' : 'Verify'}
+                  </ActionButton>
+                </div>
+              ),
             ],
           })),
         };
@@ -132,7 +271,7 @@ export default function AdminSectionView({ section }) {
         return {
           title: 'All Marketplace Projects',
           emptyText: 'No projects found.',
-          columns: ['ID', 'Title & Category', 'Client', 'Budget', 'Proposals', 'Status', 'Created', 'Open'],
+          columns: ['ID', 'Title & Category', 'Client', 'Budget', 'Proposals', 'Status', 'Created', 'Open', 'Actions'],
           rows: list.map((p) => ({
             key: `pj-${p.id}`,
             cells: [
@@ -142,13 +281,38 @@ export default function AdminSectionView({ section }) {
                 <p className="text-[12px] text-gray-500">{p.category}</p>
               </div>,
               p.client_name || `Client #${p.client_id}`,
-              `$${Number(p.budget || 0).toLocaleString()} (${p.budget_type || 'fixed'})`,
+              `₹${Number(p.budget || 0).toLocaleString()} (${p.budget_type || 'fixed'})`,
               p.proposal_count || 0,
               <StatusBadge key="st" status={p.status} />,
               formatDate(p.created_at),
               <Link key="lnk" href={`/projects/${p.id}`} className="inline-flex items-center gap-1 text-emerald-600 font-medium hover:underline">
                 Listing <ExternalLink className="w-3 h-3" />
               </Link>,
+              p.status === 'open' ? (
+                <ActionButton
+                  key="act"
+                  tone="danger"
+                  onClick={() =>
+                    ask({ target: 'project', id: p.id, action: 'close', danger: true, needsNote: true, confirmLabel: 'Close project',
+                      title: `Close "${p.title}"?`, description: 'The project stops accepting proposals and the client is notified.' })
+                  }
+                >
+                  Close
+                </ActionButton>
+              ) : p.status === 'cancelled' ? (
+                <ActionButton
+                  key="act"
+                  tone="good"
+                  onClick={() =>
+                    ask({ target: 'project', id: p.id, action: 'reopen', confirmLabel: 'Reopen',
+                      title: `Reopen "${p.title}"?`, description: 'The project will accept proposals again.' })
+                  }
+                >
+                  Reopen
+                </ActionButton>
+              ) : (
+                '—'
+              ),
             ],
           })),
         };
@@ -161,7 +325,7 @@ export default function AdminSectionView({ section }) {
         return {
           title: 'All Proposals & Shortlists',
           emptyText: 'No proposals submitted yet.',
-          columns: ['ID', 'Project', 'Freelancer', 'Client', 'Proposed Bid', 'Shortlisted', 'Status', 'Discussion'],
+          columns: ['ID', 'Project', 'Freelancer', 'Client', 'Proposed Bid', 'Shortlisted', 'Status', 'Discussion', 'Actions'],
           rows: list.map((pr) => ({
             key: `pr-${pr.id}`,
             cells: [
@@ -169,7 +333,7 @@ export default function AdminSectionView({ section }) {
               pr.project_title || `Project #${pr.project_id}`,
               pr.freelancer_name || `Freelancer #${pr.freelancer_id}`,
               pr.client_name || 'Client',
-              `$${Number(pr.proposed_price || 0).toLocaleString()}`,
+              `₹${Number(pr.proposed_price || 0).toLocaleString()}`,
               pr.is_shortlisted ? 'Yes' : 'No',
               <StatusBadge key="st" status={pr.status} />,
               <Link
@@ -179,6 +343,20 @@ export default function AdminSectionView({ section }) {
               >
                 Open <ArrowUpRight className="w-3 h-3" />
               </Link>,
+              ['pending', 'shortlisted'].includes(pr.status) ? (
+                <ActionButton
+                  key="act"
+                  tone="danger"
+                  onClick={() =>
+                    ask({ target: 'proposal', id: pr.id, action: 'reject', danger: true, needsNote: true, confirmLabel: 'Remove proposal',
+                      title: `Remove proposal #${pr.id}?`, description: `The proposal by ${pr.freelancer_name || 'the freelancer'} is marked rejected and they are notified.` })
+                  }
+                >
+                  Remove
+                </ActionButton>
+              ) : (
+                '—'
+              ),
             ],
           })),
         };
@@ -191,7 +369,7 @@ export default function AdminSectionView({ section }) {
         return {
           title: 'Contracts & Active Workspaces',
           emptyText: 'No contracts created yet.',
-          columns: ['ID', 'Project', 'Client', 'Freelancer', 'Agreed Price', 'Version', 'Milestones', 'Status', 'Inspect'],
+          columns: ['ID', 'Project', 'Client', 'Freelancer', 'Agreed Price', 'Version', 'Milestones', 'Status', 'Inspect', 'Actions'],
           rows: list.map((c) => ({
             key: `ct-${c.id}`,
             cells: [
@@ -199,7 +377,7 @@ export default function AdminSectionView({ section }) {
               c.project_title || `Project #${c.project_id}`,
               c.client_name || 'Client',
               c.freelancer_name || 'Freelancer',
-              `${c.currency || 'USD'} ${Number(c.agreed_price || 0).toLocaleString()}`,
+              `${c.currency || 'INR'} ${Number(c.agreed_price || 0).toLocaleString()}`,
               `v${c.latest_version_number || 1}`,
               c.milestone_count || 0,
               <StatusBadge key="st" status={c.status} />,
@@ -212,6 +390,20 @@ export default function AdminSectionView({ section }) {
                   Freelancer View
                 </Link>
               </div>,
+              ['completed', 'cancelled'].includes(c.status) ? (
+                '—'
+              ) : (
+                <ActionButton
+                  key="act"
+                  tone="danger"
+                  onClick={() =>
+                    ask({ target: 'contract', id: c.id, action: 'cancel', danger: true, needsNote: true, confirmLabel: 'Cancel contract',
+                      title: `Cancel contract #${c.id}?`, description: 'Both the client and the freelancer are notified. This cannot be undone here.' })
+                  }
+                >
+                  Cancel
+                </ActionButton>
+              ),
             ],
           })),
         };
@@ -226,7 +418,7 @@ export default function AdminSectionView({ section }) {
         return {
           title: section === 'disputes' ? 'Disputed Payments & Resolutions' : 'External Payment Ledger',
           emptyText: section === 'disputes' ? 'No disputed payment records found.' : 'No payment records recorded yet.',
-          columns: ['ID', 'Reference', 'Project', 'Milestone', 'Method', 'Amount', 'Confirmation', 'Date'],
+          columns: ['ID', 'Reference', 'Project', 'Milestone', 'Method', 'Amount', 'Confirmation', 'Date', 'Resolve'],
           rows: list.map((pay) => ({
             key: `pay-${pay.id}`,
             cells: [
@@ -235,9 +427,50 @@ export default function AdminSectionView({ section }) {
               pay.project_title || 'Contract',
               pay.milestone_title || '—',
               <span key="m" className="uppercase text-[11px] text-gray-500">{pay.payment_method || 'manual'}</span>,
-              `${pay.currency || 'USD'} ${Number(pay.amount || 0).toLocaleString()}`,
-              <StatusBadge key="st" status={pay.confirmation_status || pay.status} />,
+              <div key="amt">
+                <p>{`${pay.currency || 'INR'} ${Number(pay.amount || 0).toLocaleString()}`}</p>
+                {pay.platform_fee != null && (
+                  <p className="text-[11.5px] text-gray-500">
+                    Fee {Number(pay.platform_fee).toLocaleString()} · Freelancer {Number(pay.freelancer_amount || 0).toLocaleString()}
+                    {pay.split_status === 'pending_vendor' ? ' (held)' : ''}
+                  </p>
+                )}
+              </div>,
+              <div key="st">
+                <StatusBadge status={pay.confirmation_status || pay.status} />
+                {pay.confirmation_status === 'disputed' && pay.confirmation_note && (
+                  <p className="text-[11.5px] text-gray-500 mt-1 max-w-[220px] line-clamp-2" title={pay.confirmation_note}>
+                    {pay.confirmation_note}
+                  </p>
+                )}
+              </div>,
               formatDate(pay.payment_date || pay.created_at),
+              pay.confirmation_status === 'disputed' ? (
+                <div key="act" className="flex flex-wrap gap-1.5">
+                  <ActionButton
+                    tone="good"
+                    onClick={() =>
+                      ask({ target: 'payment', id: pay.id, action: 'confirm', needsNote: true, confirmLabel: 'Confirm payment',
+                        title: `Confirm payment ${pay.payment_reference || `#${pay.id}`} was made?`,
+                        description: 'The payment is recorded as completed and the milestone payment status is updated. Both parties are notified.' })
+                    }
+                  >
+                    Confirm paid
+                  </ActionButton>
+                  <ActionButton
+                    tone="danger"
+                    onClick={() =>
+                      ask({ target: 'payment', id: pay.id, action: 'reject', danger: true, needsNote: true, confirmLabel: 'Reject record',
+                        title: `Reject payment ${pay.payment_reference || `#${pay.id}`}?`,
+                        description: 'The record is marked as not paid, so the client must record a valid payment. Both parties are notified.' })
+                    }
+                  >
+                    Reject
+                  </ActionButton>
+                </div>
+              ) : (
+                '—'
+              ),
             ],
           })),
         };
@@ -250,7 +483,7 @@ export default function AdminSectionView({ section }) {
         return {
           title: 'Project & Moderation Reports',
           emptyText: 'No user reports have been submitted.',
-          columns: ['ID', 'Project', 'Reporter', 'Reason', 'Details', 'Date'],
+          columns: ['ID', 'Project', 'Reporter', 'Reason', 'Details', 'Date', 'Actions'],
           rows: list.map((r) => ({
             key: `rep-${r.id}`,
             cells: [
@@ -260,6 +493,26 @@ export default function AdminSectionView({ section }) {
               r.reason,
               r.details || '—',
               formatDate(r.created_at),
+              <div key="act" className="flex flex-wrap gap-1.5">
+                <ActionButton
+                  tone="danger"
+                  onClick={() =>
+                    ask({ target: 'report', id: r.id, action: 'takedown', danger: true, needsNote: true, confirmLabel: 'Take down',
+                      title: `Take down "${r.project_title || `Project #${r.project_id}`}"?`,
+                      description: 'The project is closed, all reports on it are cleared, and the client is notified.' })
+                  }
+                >
+                  Take down
+                </ActionButton>
+                <ActionButton
+                  onClick={() =>
+                    ask({ target: 'report', id: r.id, action: 'dismiss', confirmLabel: 'Dismiss',
+                      title: 'Dismiss this report?', description: 'The report is removed and the project stays as it is.' })
+                  }
+                >
+                  Dismiss
+                </ActionButton>
+              </div>,
             ],
           })),
         };
@@ -280,7 +533,7 @@ export default function AdminSectionView({ section }) {
               `Contract #${v.contract_id}`,
               v.project_title,
               `v${v.version_number}`,
-              `${v.currency || 'USD'} ${Number(v.total_price || 0).toLocaleString()}`,
+              `${v.currency || 'INR'} ${Number(v.total_price || 0).toLocaleString()}`,
               v.is_locked ? 'Locked' : 'Draft/Open',
               <StatusBadge key="st" status={v.status} />,
               formatDate(v.created_at),
@@ -320,6 +573,15 @@ export default function AdminSectionView({ section }) {
 
   return (
     <div className="space-y-6 pb-8">
+      <ActionDialog
+        key={pending ? `${pending.target}-${pending.id}-${pending.action}` : 'none'}
+        pending={pending}
+        onClose={() => setPending(null)}
+        onDone={() => {
+          setPending(null);
+          reload();
+        }}
+      />
       {/* Sub-navigation quick links across all admin sections */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">

@@ -1,6 +1,7 @@
 import { readMessageAttachments } from '@/lib/chat-attachments';
 import { sanitizePastProjects, sanitizeWorkExperience } from '@/lib/profile-content';
 import { isOwnProfileMediaUrl } from '@/lib/profile-media';
+import { checkSuitability, toSkillList } from '@/lib/suitability';
 import { Pool } from 'pg';
 import fs from 'fs';
 import path from 'path';
@@ -127,6 +128,8 @@ function serializeProjectRow(row) {
     duration: row.estimated_duration || null,
     deadline: row.deadline ? new Date(row.deadline).toISOString() : null,
     skills: skillList,
+    // Not set (older projects): every listed skill is treated as mandatory.
+    mandatorySkills: row.mandatory_skills == null ? skillList : toSkillList(row.mandatory_skills),
     attachments: attachmentList,
     createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
     posted: formatRelativePosted(row.created_at),
@@ -164,6 +167,7 @@ const PROJECT_BASE_SELECT = `
          p.budget_type, p.hourly_min, p.hourly_max, p.experience_level,
          p.estimated_duration, p.skills, p.is_company_confidential,
          p.deadline, p.status, p.attachments, p.created_at,
+         to_jsonb(p) -> 'mandatory_skills' as mandatory_skills,
          u.name as client_name, u.is_verified as client_is_verified,
          u.email_verified_at as client_email_verified_at, u.created_at as client_created_at,
          pr.profile_image as client_avatar,
@@ -385,7 +389,7 @@ export async function fetchFreelancersFromDb(query = {}) {
       email: row.email,
       title: row.title || 'AI & Full-Stack Developer',
       bio: row.bio || 'Experienced developer specializing in autonomous AI workflows, modern web frameworks, and robust API design.',
-      hourlyRate: `$${row.hourly_rate || 50}/hr`,
+      hourlyRate: `₹${row.hourly_rate || 50}/hr`,
       rawRate: row.hourly_rate || 50,
       experienceYears: row.experience_years || 4,
       location: row.location || 'Remote',
@@ -553,7 +557,8 @@ export async function fetchConversationsFromDb(userId) {
   return Array.from(convMap.values());
 }
 
-export async function fetchThreadMessagesFromDb(userId, partnerId) {
+// markRead=false lets the list pre-load a thread without marking it seen.
+export async function fetchThreadMessagesFromDb(userId, partnerId, { markRead = true } = {}) {
   const db = getDbPool();
   const uid = parseInt(userId);
   const pid = parseInt(partnerId);
@@ -569,7 +574,7 @@ export async function fetchThreadMessagesFromDb(userId, partnerId) {
   const res = await db.query(sql, [uid, pid]);
 
   // Mark incoming messages as read only when unread rows exist
-  if (res.rows.some((r) => Number(r.receiver_id) === uid && !r.is_read)) {
+  if (markRead && res.rows.some((r) => Number(r.receiver_id) === uid && !r.is_read)) {
     db.query(
       `UPDATE messages SET is_read = true WHERE sender_id = $1 AND receiver_id = $2 AND is_read = false`,
       [pid, uid]
@@ -688,7 +693,7 @@ export async function fetchAiConversationsFromDb(userId) {
   return res.rows.map(r => ({
     id: r.id,
     title: r.first_prompt ? (r.first_prompt.length > 64 ? `${r.first_prompt.slice(0, 61)}...` : r.first_prompt) : 'New Chat',
-    lastMessage: r.last_message || '',
+    lastMessage: splitClientActionMarker(r.last_message).text,
     messageCount: Number(r.message_count || 0),
     createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
     updatedAt: r.last_message_at
@@ -723,12 +728,16 @@ export async function fetchAiHistoryFromDb(userId, conversationId = null) {
      ORDER BY id ASC`,
     [convId]
   );
-  return res.rows.map(r => ({
-    id: r.id,
-    role: r.role,
-    content: r.content,
-    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
-  }));
+  return res.rows.map(r => {
+    const { text, action } = splitClientActionMarker(r.content);
+    return {
+      id: r.id,
+      role: r.role,
+      content: text,
+      clientAction: action,
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+    };
+  });
 }
 
 export async function deleteAiConversationInDb(userId, conversationId) {
@@ -759,10 +768,10 @@ export async function clearAiHistoryInDb(userId) {
 function formatBudgetShort(p) {
   if (p.budgetType === 'hourly') {
     return p.hourlyMin && p.hourlyMax
-      ? `$${p.hourlyMin}–$${p.hourlyMax}/hr`
-      : `$${p.budget}/hr`;
+      ? `₹${p.hourlyMin}–₹${p.hourlyMax}/hr`
+      : `₹${p.budget}/hr`;
   }
-  return `$${Number(p.budget || 0).toLocaleString()} Fixed`;
+  return `₹${Number(p.budget || 0).toLocaleString()} Fixed`;
 }
 
 function buildSmartMarketplaceReply({ prompt, userName, userRole, profile, projects, notifications, freelancers, appliedProposals = [] }) {
@@ -787,7 +796,7 @@ function buildSmartMarketplaceReply({ prompt, userName, userRole, profile, proje
       };
     }
     const lines = appliedProposals
-      .map(a => `• **${a.projectTitle}** — $${Number(a.bidAmount || 0).toLocaleString()} · ${a.delivery} (${a.status}) · Client: ${a.clientName}`)
+      .map(a => `• **${a.projectTitle}** — ₹${Number(a.bidAmount || 0).toLocaleString()} · ${a.delivery} (${a.status}) · Client: ${a.clientName}`)
       .join('\n');
     return {
       reply: `You have applied to **${appliedProposals.length} job${appliedProposals.length === 1 ? '' : 's'}**:\n\n${lines}`,
@@ -985,7 +994,7 @@ export async function recordAiProposalMessageInDb({ userId, conversationId = nul
   const lines = submittedProjects
     .map(
       p =>
-        `• **${p.title}** — $${Number(p.proposedPrice ?? p.budget ?? 0).toLocaleString()} · ${p.delivery || '1 to 2 weeks'} (In Review)`
+        `• **${p.title}** — ₹${Number(p.proposedPrice ?? p.budget ?? 0).toLocaleString()} · ${p.delivery || '1 to 2 weeks'} (In Review)`
     )
     .join('\n');
 
@@ -1013,12 +1022,302 @@ export async function recordAiProposalMessageInDb({ userId, conversationId = nul
       title: p.title,
       budget: p.proposedPrice ?? p.budget,
       budgetType: p.budgetType || 'fixed',
-      budgetText: p.budgetText || `$${Number(p.proposedPrice ?? p.budget ?? 0).toLocaleString()}`,
+      budgetText: p.budgetText || `₹${Number(p.proposedPrice ?? p.budget ?? 0).toLocaleString()}`,
       clientLabel: p.clientLabel || 'Client',
       alreadyApplied: true,
     })),
   };
 }
+
+
+// ─── Client AI actions ────────────────────────────────────────────────────────
+// The AI never performs client actions itself. It detects what the client wants
+// and attaches an action; the chat UI renders live cards whose buttons call the
+// regular authenticated APIs only after the client clicks.
+
+const CLIENT_ACTION_MARKER = /\n?<!--client-action:([\s\S]*?)-->\s*$/;
+
+function splitClientActionMarker(content) {
+  const raw = String(content || '');
+  const m = raw.match(CLIENT_ACTION_MARKER);
+  if (!m) return { text: raw, action: null };
+  let action = null;
+  try {
+    action = JSON.parse(m[1]);
+  } catch (_) {}
+  return { text: raw.replace(CLIENT_ACTION_MARKER, ''), action };
+}
+
+const PROJECT_CATEGORIES = [
+  'Full-Stack Web',
+  'AI / ML Engineering',
+  'UI/UX Design',
+  'Mobile Development',
+  'Data Engineering',
+  'DevOps & Cloud',
+  'Security & FinTech',
+];
+const CATEGORY_HINTS = [
+  ['AI / ML Engineering', /\b(ai|ml|machine learning|llm|gpt|chatbot|nlp|computer vision|model)\b/],
+  ['Mobile Development', /\b(mobile|android|ios|flutter|react native|swift|kotlin|app store)\b/],
+  ['UI/UX Design', /\b(ui|ux|design|figma|wireframe|prototype|logo|brand)\b/],
+  ['Data Engineering', /\b(data|etl|pipeline|warehouse|analytics|sql|spark|airflow|dashboard)\b/],
+  ['DevOps & Cloud', /\b(devops|aws|azure|gcp|cloud|docker|kubernetes|ci\/cd|terraform|deploy)\b/],
+  ['Security & FinTech', /\b(security|pentest|fintech|payment gateway|blockchain|audit|compliance)\b/],
+  ['Full-Stack Web', /\b(web|website|frontend|backend|full.?stack|next\.?js|react|node|django|landing page|ecommerce|e-commerce)\b/],
+];
+const KNOWN_SKILLS = [
+  'React', 'Next.js', 'Node.js', 'TypeScript', 'JavaScript', 'Python', 'Django', 'FastAPI', 'Flask',
+  'PostgreSQL', 'MongoDB', 'MySQL', 'Tailwind CSS', 'Figma', 'UI Design', 'UX Research', 'Flutter',
+  'React Native', 'Swift', 'Kotlin', 'Android', 'iOS', 'AWS', 'Docker', 'Kubernetes', 'Terraform',
+  'Machine Learning', 'LLM', 'OpenAI', 'LangChain', 'PyTorch', 'TensorFlow', 'Data Analysis', 'SQL',
+  'Power BI', 'Tableau', 'Shopify', 'WordPress', 'PHP', 'Laravel', 'Java', 'Spring Boot', 'Go',
+  'Rust', 'GraphQL', 'Firebase', 'Stripe', 'Razorpay', 'SEO', 'Content Writing', 'Copywriting',
+];
+const EXPERIENCE_LEVELS_AI = ['Beginner', 'Intermediate', 'Expert'];
+const DURATIONS_AI = ['Less than 1 month', '1 to 3 months', '3 to 6 months', '6+ months'];
+
+function detectClientIntent(q) {
+  if (/\b(create|post|publish|make|start|add|new|list|write|draft)\b[\w\s]{0,30}\b(project|job|listing|gig|post|brief)\b/.test(q) ||
+      /\b(i need|i want|looking for)\b[\w\s]{0,20}\b(someone|a freelancer|a developer|a designer|an engineer)\b/.test(q)) {
+    return 'create_project';
+  }
+  if (/\b(complete|close|finish|wrap up|end|mark)\b[\w\s]{0,25}\b(project|contract|done|completed)\b/.test(q)) return 'complete';
+  if (/\b(pay|payment|payments|release|escrow|fund|invoice)\b/.test(q) ||
+      /\b(approve|review|check)\b[\w\s]{0,20}\b(milestone|milestones|deliverable|deliverables|submission|submissions|work)\b/.test(q)) {
+    return 'payments';
+  }
+  if (/\b(contract|contracts|sign|signature|agreement)\b/.test(q)) return 'contracts';
+  if (/\b(shortlist|shortlisted|proposal|proposals|applicant|applicants|candidate|candidates|bids?)\b/.test(q)) {
+    return 'proposals';
+  }
+  return null;
+}
+
+function heuristicProjectDraft(message) {
+  const raw = String(message || '').trim();
+  const q = raw.toLowerCase();
+  let title = raw
+    .replace(/^(please\s+)?(can you\s+)?(help me\s+)?(create|post|publish|make|start|add|list)\s+(a|an|new|the)?\s*(new\s+)?(project|job|listing|gig|post)\s*(for|to|about|:|-)?\s*/i, '')
+    .replace(/^(i need|i want|looking for)\s+(someone|a freelancer|a developer|a designer|an engineer)\s*(to|for|who can)?\s*/i, '')
+    .replace(/^(please\s+)?(can you\s+)?(help me\s+)?(write|draft)\s+(a|an|the)?\s*(clear\s+)?(project|job)?\s*(scope|brief|post|description)?\s*(for|to|about|:|-)?\s*/i, '')
+    .replace(/^(a|an|the)\s+/i, '')
+    .split(/\.(?:\s|$)|\n|,?\s+with a budget|,?\s+budget|\s+for ₹|\s+for rs\.?|\s+under\s/i)[0]
+    .trim();
+  if (title.length < 4) title = 'New project';
+  title = title.charAt(0).toUpperCase() + title.slice(1);
+  if (title.length > 80) title = `${title.slice(0, 77).trim()}…`;
+
+  const hourly = /\b(per hour|\/hr|\/hour|hourly)\b/.test(q);
+  let budget = null;
+  const money = q.match(/(?:₹|rs\.?|inr|budget(?: of| is)?|for|under|around)\s*([\d,]+(?:\.\d+)?)\s*(k|l|lakh|lakhs)?/i);
+  if (money) {
+    budget = parseFloat(money[1].replace(/,/g, ''));
+    const unit = (money[2] || '').toLowerCase();
+    if (unit === 'k') budget *= 1000;
+    if (unit.startsWith('l')) budget *= 100000;
+  }
+
+  const category = (CATEGORY_HINTS.find(([, re]) => re.test(q)) || ['Full-Stack Web'])[0];
+  const skills = KNOWN_SKILLS.filter((sk) => {
+    const esc = sk.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(^|[^a-z])${esc}([^a-z]|$)`).test(q);
+  }).slice(0, 8);
+  const experienceLevel = /\b(expert|senior|advanced)\b/.test(q) ? 'Expert' : /\b(beginner|junior|entry)\b/.test(q) ? 'Beginner' : 'Intermediate';
+  const estimatedDuration = /\b(6\+? months|year)\b/.test(q)
+    ? '6+ months'
+    : /\b(3|4|5) ?(to|-) ?6 months\b/.test(q)
+    ? '3 to 6 months'
+    : /\b(week|weeks|days|urgent|asap)\b/.test(q)
+    ? 'Less than 1 month'
+    : '1 to 3 months';
+
+  return {
+    title,
+    description: raw,
+    category,
+    budgetType: hourly ? 'hourly' : 'fixed',
+    budget: budget || '',
+    skills,
+    experienceLevel,
+    estimatedDuration,
+  };
+}
+
+async function aiProjectDraft(message, geminiKey) {
+  const base = heuristicProjectDraft(message);
+  if (!geminiKey || geminiKey.length < 10) return base;
+  const instruction = `Turn the client's request into a job post for a freelance marketplace. Reply with JSON only:
+{"title": string (max 80 chars, specific), "description": string (120-250 words: goal, scope, deliverables, requirements; plain text with short paragraphs, no markdown headings), "category": one of ${JSON.stringify(PROJECT_CATEGORIES)}, "budgetType": "fixed" or "hourly", "budget": number in INR or null if not stated, "skills": array of 3-8 short skill names, "experienceLevel": one of ${JSON.stringify(EXPERIENCE_LEVELS_AI)}, "estimatedDuration": one of ${JSON.stringify(DURATIONS_AI)}}
+Use only what the client said plus reasonable professional detail. Never invent a budget.
+Client request: ${message}`;
+  for (const modelName of ['gemini-flash-lite-latest', 'gemini-flash-latest']) {
+    try {
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: instruction }] }],
+            generationConfig: { responseMimeType: 'application/json' },
+          }),
+        }
+      );
+      if (!resp.ok) continue;
+      const json = await resp.json();
+      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) continue;
+      const d = JSON.parse(text);
+      return {
+        title: String(d.title || base.title).slice(0, 120),
+        description: String(d.description || base.description),
+        category: PROJECT_CATEGORIES.includes(d.category) ? d.category : base.category,
+        budgetType: d.budgetType === 'hourly' ? 'hourly' : 'fixed',
+        budget: Number(d.budget) > 0 ? Number(d.budget) : base.budget,
+        skills: Array.isArray(d.skills) && d.skills.length ? d.skills.map(String).slice(0, 8) : base.skills,
+        experienceLevel: EXPERIENCE_LEVELS_AI.includes(d.experienceLevel) ? d.experienceLevel : base.experienceLevel,
+        estimatedDuration: DURATIONS_AI.includes(d.estimatedDuration) ? d.estimatedDuration : base.estimatedDuration,
+      };
+    } catch (err) {
+      console.error(`Gemini project draft (${modelName}):`, err?.message);
+    }
+  }
+  return base;
+}
+
+function matchProjectIdsForPrompt(q, projects) {
+  const stop = new Set(['project', 'projects', 'proposal', 'proposals', 'shortlist', 'contract', 'contracts', 'show', 'review', 'for', 'the', 'my', 'and', 'pay', 'payment', 'payments', 'complete', 'all', 'pending', 'approve', 'sign', 'milestone', 'milestones', 'candidates', 'applicants', 'please', 'can', 'you', 'me', 'help', 'with', 'on', 'of', 'to', 'mark', 'as', 'done', 'close', 'finish']);
+  const words = q.split(/\W+/).filter((w) => w.length > 2 && !stop.has(w));
+  if (!words.length) return [];
+  return projects
+    .filter((p) => words.some((w) => String(p.title || '').toLowerCase().includes(w)))
+    .map((p) => p.id);
+}
+
+async function buildClientActionReply({ intent, message, userId, userName, geminiKey }) {
+  const q = message.toLowerCase();
+  const name = userName && userName !== 'there' ? userName.split(' ')[0] : '';
+  if (intent === 'create_project') {
+    const draft = await aiProjectDraft(message, geminiKey);
+    return {
+      reply: `Here's a draft job post${name ? `, ${name}` : ''}. Review the details, adjust anything you like, then click **Post project** to publish it.`,
+      action: { type: 'create_project', draft },
+    };
+  }
+
+  const ws = await fetchClientWorkspaceFromDb(userId).catch(() => null);
+  const projects = ws?.projects || [];
+  const projectIds = matchProjectIdsForPrompt(q, projects);
+  const inScope = (pid) => !projectIds.length || projectIds.includes(pid);
+  const scopeNote = projectIds.length
+    ? ` for **${projects.filter((p) => projectIds.includes(p.id)).map((p) => p.title).join('**, **')}**`
+    : '';
+
+  if (intent === 'proposals') {
+    const open = (ws?.proposals || []).filter(
+      (p) => inScope(p.projectId) && ['pending', 'shortlisted'].includes(String(p.rawStatus || p.status).toLowerCase())
+    );
+    const shortlisted = open.filter((p) => p.isShortlisted).length;
+    return {
+      reply: open.length
+        ? `You have **${open.length} proposal${open.length === 1 ? '' : 's'}** awaiting a decision${scopeNote}${shortlisted ? ` (${shortlisted} shortlisted)` : ''}. Star the ones you like to shortlist them, or open a project to send an offer.`
+        : `There are no proposals waiting for review${scopeNote} right now.`,
+      action: { type: 'proposals', projectIds },
+    };
+  }
+
+  if (intent === 'contracts') {
+    const pending = (ws?.contracts || []).filter((c) => inScope(c.projectId) && c.status === 'pending_acceptance');
+    return {
+      reply: pending.length
+        ? `**${pending.length} contract${pending.length === 1 ? '' : 's'}** ${pending.length === 1 ? 'is' : 'are'} waiting for signature${scopeNote}. Open one to review the terms and sign.`
+        : `No contracts are waiting for your signature${scopeNote}.`,
+      action: { type: 'contracts', projectIds },
+    };
+  }
+
+  if (intent === 'payments') {
+    const activeIds = new Set((ws?.contracts || []).filter((c) => c.status === 'active').map((c) => c.id));
+    const ms = (ws?.milestones || []).filter((m) => activeIds.has(m.contractId) && inScope(m.projectId));
+    const toReview = ms.filter((m) => m.status === 'submitted').length;
+    const toPay = ms.filter(
+      (m) => ['approved', 'completed'].includes(m.status) && !['confirmed', 'pending_confirmation'].includes(m.paymentStatus)
+    ).length;
+    return {
+      reply:
+        toReview || toPay
+          ? `Here's what needs your attention${scopeNote}: **${toReview}** submission${toReview === 1 ? '' : 's'} to review and **${toPay}** milestone${toPay === 1 ? '' : 's'} ready to pay.`
+          : `Nothing is waiting for review or payment${scopeNote} right now.`,
+      action: { type: 'payments', projectIds },
+    };
+  }
+
+  if (intent === 'complete') {
+    const active = (ws?.contracts || []).filter((c) => inScope(c.projectId) && c.status === 'active');
+    return {
+      reply: active.length
+        ? `Here are your active projects${scopeNote}. A project can be completed once all its milestones are paid.`
+        : `You have no active projects to complete${scopeNote}.`,
+      action: { type: 'complete', projectIds },
+    };
+  }
+  return null;
+}
+
+// ─── Profile ↔ project matching (freelancer "jobs matching my skills") ────────
+const MATCH_GENERIC = new Set([
+  'development', 'developer', 'develop', 'design', 'designer', 'services', 'service', 'management', 'manager',
+  'engineer', 'engineering', 'expert', 'specialist', 'and', 'the', 'of', 'for', 'with', 'freelance', 'freelancer',
+  'senior', 'junior', 'lead', 'consultant', 'consulting', 'professional', 'work', 'project', 'projects',
+]);
+const matchNorm = (v) => String(v || '').toLowerCase().replace(/[\/&+|,_.()-]+/g, ' ').replace(/[^a-z0-9#\s]/g, '').replace(/\s+/g, ' ').trim();
+const matchWords = (v) => matchNorm(v).split(' ').filter((w) => w.length >= 2);
+
+export function rankProjectsForProfile(projects, profile) {
+  const skills = toSkillList(profile?.skills);
+  const services = String(profile?.services_offered || '').split(',').map((v) => v.trim()).filter(Boolean);
+  const titleWords = matchWords(profile?.title).filter((w) => !MATCH_GENERIC.has(w));
+  if (!skills.length && !services.length && !titleWords.length) return { hasProfile: false, ranked: [] };
+
+  const ranked = (projects || []).map((p) => {
+    const projectSkills = (p.skills || []).map(matchNorm);
+    const text = ` ${matchNorm([p.title, p.category, (p.skills || []).join(' '), p.description].join(' '))} `;
+    const headline = new Set(matchWords([p.title, p.category, (p.skills || []).join(' ')].join(' ')));
+    let score = 0;
+    const matched = [];
+
+    for (const sk of skills) {
+      const n = matchNorm(sk);
+      if (!n) continue;
+      if (projectSkills.includes(n)) {
+        score += 4;
+        matched.push(sk);
+      } else if (n.length >= 3 && text.includes(` ${n} `)) {
+        score += 2;
+        matched.push(sk);
+      }
+    }
+    for (const sv of services) {
+      const core = matchWords(sv).filter((w) => !MATCH_GENERIC.has(w));
+      if (!core.length) continue;
+      const hits = core.filter((w) => headline.has(w)).length;
+      if (hits && hits / core.length >= 0.5) {
+        score += 3;
+        matched.push(sv);
+      }
+    }
+    const titleHits = titleWords.filter((w) => headline.has(w)).length;
+    score += Math.min(titleHits, 2);
+
+    return { project: p, score, matched: [...new Set(matched)] };
+  });
+
+  ranked.sort((a, b) => b.score - a.score);
+  return { hasProfile: true, ranked, skills, services };
+}
+
+const MATCH_MIN_SCORE = 3;
 
 export async function generateAiChatReplyInDb({ userId, userName, userRole = 'freelancer', message, conversationId = null }) {
   const db = getDbPool();
@@ -1032,6 +1331,43 @@ export async function generateAiChatReplyInDb({ userId, userName, userRole = 'fr
     );
   }
 
+  if (String(userRole || '').toLowerCase() === 'client' && userId) {
+    const intent = detectClientIntent(trimmed.toLowerCase());
+    if (intent) {
+      const built = await buildClientActionReply({
+        intent,
+        message: trimmed,
+        userId,
+        userName,
+        geminiKey: readLocalGeminiKey(),
+      }).catch((err) => {
+        console.error('Client AI action failed:', err?.message);
+        return null;
+      });
+      if (built) {
+        let saved = null;
+        if (convId) {
+          const ins = await db.query(
+            `INSERT INTO ai_messages (conversation_id, role, content, created_at)
+             VALUES ($1, 'assistant', $2, NOW())
+             RETURNING id, created_at`,
+            [convId, `${built.reply}\n<!--client-action:${JSON.stringify(built.action)}-->`]
+          );
+          saved = ins.rows[0];
+        }
+        return {
+          id: saved?.id || Date.now(),
+          conversationId: convId,
+          role: 'assistant',
+          content: built.reply,
+          clientAction: built.action,
+          createdAt: saved?.created_at ? new Date(saved.created_at).toISOString() : new Date().toISOString(),
+          suggestedProjects: [],
+        };
+      }
+    }
+  }
+
   // Gather live DB context (confidentiality strictly respected by fetchProjectsFromDb!)
   const [projects, notifications, freelancers, appliedProposals, profileRes] = await Promise.all([
     fetchProjectsFromDb(userRole === 'freelancer' && userId ? { freelancerId: userId } : {}).catch(() => []),
@@ -1039,7 +1375,7 @@ export async function generateAiChatReplyInDb({ userId, userName, userRole = 'fr
     userRole === 'client' ? fetchFreelancersFromDb().catch(() => []) : Promise.resolve([]),
     userId && userRole !== 'client' ? fetchProposalsFromDb(userId).catch(() => []) : Promise.resolve([]),
     userId
-      ? db.query(`SELECT title, skills, hourly_rate, location FROM profiles WHERE user_id = $1 LIMIT 1`, [parseInt(userId)]).catch(() => ({ rows: [] }))
+      ? db.query(`SELECT title, skills, services_offered, hourly_rate, location FROM profiles WHERE user_id = $1 LIMIT 1`, [parseInt(userId)]).catch(() => ({ rows: [] }))
       : Promise.resolve({ rows: [] }),
   ]);
 
@@ -1047,13 +1383,35 @@ export async function generateAiChatReplyInDb({ userId, userName, userRole = 'fr
   let replyText = null;
   let suggestedProjects = [];
 
+  // "Jobs matching my skills": only projects that actually match the freelancer's profile.
+  const lowerPrompt = trimmed.toLowerCase();
+  const wantsMatch =
+    String(userRole || '').toLowerCase() !== 'client' &&
+    /\b(match|matches|matching|matched|my skills?|my profile|my services|recommend|recommended|suit|suited|suitable|best|for me|relevant|fit)\b/.test(lowerPrompt);
+  let matchedProjects = null;
+  let matchInfo = null;
+  if (wantsMatch) {
+    matchInfo = rankProjectsForProfile(projects, profile);
+    matchedProjects = matchInfo.ranked.filter((r) => r.score >= MATCH_MIN_SCORE);
+    if (!matchInfo.hasProfile) {
+      replyText = `I can't match jobs yet because your profile has no skills or services, ${userName || 'there'}. Add them in **Profile → Skills & Services** and ask me again, or ask me to "show all open jobs".`;
+    } else if (matchedProjects.length === 0) {
+      const what = [...(matchInfo.skills || []), ...(matchInfo.services || [])].slice(0, 6).join(', ');
+      replyText = `No open jobs match your skills${what ? ` (${what})` : ''} right now. I'll have more as clients post new work. You can also ask me to "show all open jobs" to browse everything.`;
+    }
+  }
+  const projectsForAi = matchedProjects ? matchedProjects.map((r) => r.project) : projects;
+
   const geminiKey = readLocalGeminiKey();
-  if (geminiKey && geminiKey.length > 10) {
+  if (!replyText && geminiKey && geminiKey.length > 10) {
     for (const modelName of ['gemini-flash-lite-latest', 'gemini-flash-latest']) {
       try {
-        const compactProjects = projects.slice(0, 10).map(p => ({
+        const compactProjects = projectsForAi.slice(0, 10).map(p => ({
           id: p.id,
           title: p.title,
+          ...(matchedProjects
+            ? { matchesYourProfileOn: (matchedProjects.find((r) => r.project.id === p.id)?.matched || []).join(', ') }
+            : {}),
           budget: formatBudgetShort(p),
           experienceLevel: p.experienceLevel,
           duration: p.estimatedDuration,
@@ -1064,11 +1422,15 @@ export async function generateAiChatReplyInDb({ userId, userName, userRole = 'fr
         const compactApplied = appliedProposals.map(a => ({
           id: a.projectId,
           title: a.projectTitle,
-          bid: `$${a.bidAmount}`,
+          bid: `₹${a.bidAmount}`,
           status: a.status,
           client: a.clientName,
         }));
-        const systemContext = `You are Freelance Marketplace AI Assistant helping ${userName || 'a user'} (role: ${userRole}). Answer concisely using ONLY this real database context. Never invent companies, ratings, or jobs. Note: the UI renders interactive proposal buttons directly below your reply whenever open projects are relevant.\nOpen unapplied projects: ${JSON.stringify(compactProjects)}\nJobs this user ALREADY applied to: ${JSON.stringify(compactApplied)}\nUnread notifications: ${notifications.filter(n => !n.isRead).length}`;
+        const systemContext = `You are Freelance Marketplace AI Assistant helping ${userName || 'a user'} (role: ${userRole}). Answer concisely using ONLY this real database context. Never invent companies, ratings, or jobs. Note: the UI renders interactive proposal buttons directly below your reply whenever open projects are relevant.\nOpen unapplied projects: ${JSON.stringify(compactProjects)}\nJobs this user ALREADY applied to: ${JSON.stringify(compactApplied)}\nUnread notifications: ${notifications.filter(n => !n.isRead).length}${
+          matchedProjects
+            ? `\nIMPORTANT: The open projects above are ALREADY filtered to the ones that match this freelancer's profile (skills: ${(matchInfo.skills || []).join(', ') || 'none'}; services: ${(matchInfo.services || []).join(', ') || 'none'}; title: ${profile?.title || 'none'}), best match first. List only these, and for each say briefly which of their skills or services it matches (see matchesYourProfileOn). Do not mention any other projects.`
+            : ''
+        }`;
 
         const resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(geminiKey)}`,
@@ -1094,7 +1456,17 @@ export async function generateAiChatReplyInDb({ userId, userName, userRole = 'fr
     }
   }
 
-  if (!replyText) {
+  if (!replyText && matchedProjects) {
+    const lines = matchedProjects
+      .slice(0, 6)
+      .map((r) => `• **${r.project.title}** — ${formatBudgetShort(r.project)} · matches ${r.matched.slice(0, 3).join(', ') || 'your profile'}`)
+      .join('\n');
+    replyText = `I found **${matchedProjects.length} open job${matchedProjects.length === 1 ? '' : 's'}** matching your skills and services:\n\n${lines}\n\nTap a project below to view it or send a proposal.`;
+  }
+
+  if (matchedProjects) {
+    suggestedProjects = matchedProjects.slice(0, 6).map((r) => r.project);
+  } else if (!replyText) {
     const smart = buildSmartMarketplaceReply({
       prompt: trimmed,
       userName,
@@ -1280,31 +1652,45 @@ export async function createProjectInDb(payload = {}) {
     : typeof payload.skills === 'string'
     ? payload.skills.split(',').map(s => s.trim()).filter(Boolean)
     : [];
+  const skillKeys = new Set(skills.map(s => s.toLowerCase()));
+  const mandatorySkills = toSkillList(payload.mandatory_skills).filter(s => skillKeys.has(s.toLowerCase()));
 
-  const ins = await db.query(
-    `INSERT INTO projects (
+  const baseValues = [
+    clientId,
+    payload.title.trim(),
+    payload.description.trim(),
+    payload.category || 'Full-Stack Web',
+    budget,
+    budgetType,
+    hourlyMin,
+    hourlyMax,
+    payload.experience_level || 'Intermediate',
+    payload.estimated_duration || '1 to 3 months',
+    skills,
+    Boolean(payload.is_company_confidential),
+    payload.deadline || null,
+  ];
+  const insertSql = (withMandatory) => `INSERT INTO projects (
        client_id, title, description, category, budget, budget_type,
        hourly_min, hourly_max, experience_level, estimated_duration,
-       skills, is_company_confidential, deadline, status, created_at, updated_at
+       skills, is_company_confidential, deadline,${withMandatory ? ' mandatory_skills,' : ''} status, created_at, updated_at
      )
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'open', NOW(), NOW())
-     RETURNING id`,
-    [
-      clientId,
-      payload.title.trim(),
-      payload.description.trim(),
-      payload.category || 'Full-Stack Web',
-      budget,
-      budgetType,
-      hourlyMin,
-      hourlyMax,
-      payload.experience_level || 'Intermediate',
-      payload.estimated_duration || '1 to 3 months',
-      skills,
-      Boolean(payload.is_company_confidential),
-      payload.deadline || null,
-    ]
-  );
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,${withMandatory ? ' $14,' : ''} 'open', NOW(), NOW())
+     RETURNING id`;
+
+  let ins;
+  try {
+    ins = await db.query(insertSql(true), [...baseValues, mandatorySkills]);
+  } catch (err) {
+    // 42703 = undefined column: the mandatory skills migration has not run yet.
+    if (err?.code !== '42703') throw err;
+    if (mandatorySkills.length) {
+      const e = new Error('Mandatory skills are not available yet: the database migration has not been run');
+      e.status = 503;
+      throw e;
+    }
+    ins = await db.query(insertSql(false), baseValues);
+  }
 
   return fetchProjectByIdFromDb(ins.rows[0].id);
 }
@@ -1383,12 +1769,19 @@ export async function fetchClientWorkspaceFromDb(clientId) {
               (SELECT COUNT(*) FROM milestones m WHERE m.contract_id = c.id) as milestone_count,
               (SELECT COUNT(*) FROM milestones m WHERE m.contract_id = c.id AND (m.status = 'paid' OR m.payment_status = 'confirmed')) as paid_milestone_count,
               (SELECT COALESCE(SUM(m.amount), 0) FROM milestones m WHERE m.contract_id = c.id) as total_contract_value,
-              (SELECT COALESCE(SUM(m.amount), 0) FROM milestones m WHERE m.contract_id = c.id AND (m.status = 'paid' OR m.payment_status = 'confirmed')) as paid_value
+              (SELECT COALESCE(SUM(m.amount), 0) FROM milestones m WHERE m.contract_id = c.id AND (m.status = 'paid' OR m.payment_status = 'confirmed')) as paid_value,
+              rv.id as review_id, rv.rating as review_rating, rv.comment as review_comment, rv.created_at as review_created_at
        FROM contracts c
        JOIN projects p ON c.project_id = p.id
        JOIN users u ON c.freelancer_id = u.id
        LEFT JOIN profiles pr ON pr.user_id = u.id
        LEFT JOIN proposals prop ON c.proposal_id = prop.id
+       LEFT JOIN LATERAL (
+         SELECT id, rating, comment, created_at
+         FROM reviews
+         WHERE contract_id = c.id AND reviewer_id = c.client_id
+         ORDER BY created_at DESC, id DESC LIMIT 1
+       ) rv ON true
        WHERE c.client_id = $1
        ORDER BY c.start_date DESC, c.id DESC`,
       [cid]
@@ -1486,7 +1879,7 @@ export async function fetchClientWorkspaceFromDb(clientId) {
     projectBudget: Number(r.project_budget || 0),
     proposalId: r.proposal_id,
     agreedAmount: Number(r.agreed_price || r.proposed_price || r.total_contract_value || r.project_budget || 0),
-    currency: r.currency || 'USD',
+    currency: r.currency || 'INR',
     latestVersionNumber: Number(r.latest_version_number || 1),
     estimatedDelivery: r.estimated_delivery || null,
     status: r.status || 'active',
@@ -1495,6 +1888,14 @@ export async function fetchClientWorkspaceFromDb(clientId) {
     paidValue: Number(r.paid_value || 0),
     startDate: r.start_date ? new Date(r.start_date).toISOString() : new Date().toISOString(),
     expectedCompletionDate: r.expected_completion_date ? new Date(r.expected_completion_date).toISOString() : null,
+    clientReview: r.review_id
+      ? {
+          id: r.review_id,
+          rating: Number(r.review_rating),
+          comment: r.review_comment || '',
+          createdAt: r.review_created_at ? new Date(r.review_created_at).toISOString() : null,
+        }
+      : null,
   }));
 
   const milestones = milestonesRes.rows.map(r => ({
@@ -1526,7 +1927,7 @@ export async function fetchClientWorkspaceFromDb(clientId) {
     freelancerName: r.freelancer_name || 'Freelancer',
     freelancerAvatar: r.freelancer_avatar || null,
     amount: Number(r.amount || 0),
-    currency: r.currency || 'USD',
+    currency: r.currency || 'INR',
     provider: r.provider || 'escrow',
     transactionId: r.provider_tx_id || `TX-${r.id}`,
     status: r.status || 'pending',
@@ -1772,7 +2173,7 @@ export async function approveMilestoneInDb(milestoneId, clientId) {
   const txId = `ESCROW-${mid}-${Date.now().toString(36).toUpperCase()}`;
   const payRes = await db.query(
     `INSERT INTO payments (contract_id, milestone_id, amount, currency, provider, provider_tx_id, status, created_at)
-     VALUES ($1, $2, $3, 'USD', 'escrow', $4, 'completed', NOW())
+     VALUES ($1, $2, $3, 'INR', 'escrow', $4, 'completed', NOW())
      RETURNING id, provider_tx_id, amount, status, created_at`,
     [row.contract_id, mid, Number(row.amount || 0), txId]
   );
@@ -1783,7 +2184,7 @@ export async function approveMilestoneInDb(milestoneId, clientId) {
     [
       row.freelancer_id,
       'Milestone Payment Released',
-      `$${Number(row.amount || 0).toLocaleString()} released for "${row.title}" (${row.project_title}).`,
+      `₹${Number(row.amount || 0).toLocaleString()} released for "${row.title}" (${row.project_title}).`,
     ]
   );
 
@@ -1800,7 +2201,7 @@ function formatCheckoutResult(row) {
       contractId: row.contract_id,
       milestoneId: row.milestone_id,
       amount: Number(row.amount || 0),
-      currency: row.currency || 'USD',
+      currency: row.currency || 'INR',
       provider: row.provider,
       transactionId: row.provider_tx_id,
       status: row.status || 'completed',
@@ -1820,12 +2221,16 @@ export async function processCheckoutPaymentInDb({
   description = '',
   paymentMethod = 'card',
   providerTxId = null,
+  paymentReference = null,
+  platformFee = null,
+  freelancerAmount = null,
+  splitStatus = null,
 }) {
   const db = getDbPool();
   const cid = parseInt(clientId, 10);
   if (isNaN(cid) || cid <= 0) throw new Error('Valid client ID is required');
 
-  const allowedMethods = ['card', 'upi', 'bank', 'escrow', 'razorpay'];
+  const allowedMethods = ['card', 'upi', 'bank', 'escrow', 'razorpay', 'cashfree'];
   const rawMethod = String(paymentMethod || 'card').toLowerCase().trim();
   const provider = allowedMethods.includes(rawMethod) ? rawMethod : 'card';
 
@@ -2005,10 +2410,26 @@ export async function processCheckoutPaymentInDb({
     const txId = providerTxId || `PAY-${provider.toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
     const payIns = await client.query(
       `INSERT INTO payments (contract_id, milestone_id, amount, currency, provider, provider_tx_id, status, created_at)
-       VALUES ($1, $2, $3, 'USD', $4, $5, 'completed', NOW())
+       VALUES ($1, $2, $3, 'INR', $4, $5, 'completed', NOW())
        RETURNING id, contract_id, milestone_id, amount, currency, provider, provider_tx_id, status, created_at`,
       [targetContractId, targetMilestoneId, payAmount, provider, txId]
     );
+
+    // Platform fee / freelancer payout split (Cashfree). A savepoint keeps the payment
+    // recorded even before the migration that adds these columns has run.
+    if (platformFee != null || paymentReference) {
+      await client.query('SAVEPOINT split_fields');
+      try {
+        await client.query(
+          `UPDATE payments SET platform_fee = $1, freelancer_amount = $2, split_status = $3, payment_reference = $4 WHERE id = $5`,
+          [platformFee, freelancerAmount, splitStatus, paymentReference, payIns.rows[0].id]
+        );
+        await client.query('RELEASE SAVEPOINT split_fields');
+      } catch (err) {
+        if (err?.code !== '42703') throw err;
+        await client.query('ROLLBACK TO SAVEPOINT split_fields');
+      }
+    }
 
     if (freelancerId) {
       await client.query(
@@ -2017,7 +2438,9 @@ export async function processCheckoutPaymentInDb({
         [
           freelancerId,
           'Payment Received',
-          `$${payAmount.toLocaleString()} paid via ${provider.toUpperCase()} for "${finalTitle}" (${projectTitle}).`,
+          freelancerAmount != null
+            ? `₹${payAmount.toLocaleString()} paid via ${provider.toUpperCase()} for "${finalTitle}" (${projectTitle}). After the ${Math.round((Number(platformFee) / payAmount) * 100)}% platform fee you receive ₹${Number(freelancerAmount).toLocaleString()}${splitStatus === 'pending_vendor' ? ' once you set up your payout account on the Earnings page' : ''}.`
+            : `₹${payAmount.toLocaleString()} paid via ${provider.toUpperCase()} for "${finalTitle}" (${projectTitle}).`,
         ]
       );
     }
@@ -2076,6 +2499,46 @@ export async function completeContractInDb(contractId, clientId) {
   return { success: true };
 }
 
+async function evaluateSuitability(db, project, freelancerId) {
+  const prof = await db.query(
+    `SELECT skills, experience_years, to_jsonb(profiles) -> 'work_experience' AS work_experience
+     FROM profiles WHERE user_id = $1 LIMIT 1`,
+    [freelancerId]
+  );
+  const row = prof.rows[0] || {};
+  return checkSuitability(
+    {
+      skills: project.skills,
+      mandatorySkills: project.mandatory_skills ?? null,
+      experienceLevel: project.experience_level,
+    },
+    { skills: row.skills, experienceYears: row.experience_years, workExperience: row.work_experience }
+  );
+}
+
+// Eligibility of one freelancer for one project, for showing before they apply.
+export async function checkProposalEligibilityInDb(projectId, freelancerId) {
+  const db = getDbPool();
+  const pid = parseInt(projectId, 10);
+  const fid = parseInt(freelancerId, 10);
+  if (isNaN(pid) || pid <= 0 || isNaN(fid) || fid <= 0) {
+    const err = new Error('Valid project and freelancer are required');
+    err.status = 400;
+    throw err;
+  }
+  const pRes = await db.query(
+    `SELECT id, skills, experience_level, to_jsonb(projects) -> 'mandatory_skills' AS mandatory_skills
+     FROM projects WHERE id = $1 LIMIT 1`,
+    [pid]
+  );
+  if (!pRes.rows.length) {
+    const err = new Error('Project not found');
+    err.status = 404;
+    throw err;
+  }
+  return { projectId: pid, ...(await evaluateSuitability(db, pRes.rows[0], fid)) };
+}
+
 export async function createProposalInDb({
   projectId,
   freelancerId,
@@ -2110,7 +2573,9 @@ export async function createProposalInDb({
   }
 
   const pRes = await db.query(
-    `SELECT id, client_id, title, budget, status FROM projects WHERE id = $1 LIMIT 1`,
+    `SELECT id, client_id, title, budget, status, skills, experience_level,
+            to_jsonb(projects) -> 'mandatory_skills' AS mandatory_skills
+     FROM projects WHERE id = $1 LIMIT 1`,
     [pid]
   );
   if (!pRes.rows.length) {
@@ -2140,6 +2605,16 @@ export async function createProposalInDb({
     throw err;
   }
 
+  const suitability = await evaluateSuitability(db, project, fid);
+  if (!suitability.eligible) {
+    const err = new Error(
+      `You do not meet this project's requirements: ${suitability.missing.join('; ')}`
+    );
+    err.status = 403;
+    err.suitability = suitability;
+    throw err;
+  }
+
   const parsedNum = Number(String(proposedPrice ?? '').replace(/[^0-9.]/g, ''));
   const cleanPrice =
     Number.isFinite(parsedNum) && parsedNum > 0
@@ -2166,7 +2641,7 @@ export async function createProposalInDb({
       [
         project.client_id,
         'New Proposal Received',
-        `${freelancerRow.name || 'A freelancer'} submitted a $${cleanPrice.toLocaleString()} proposal for "${project.title}".`,
+        `${freelancerRow.name || 'A freelancer'} submitted a ₹${cleanPrice.toLocaleString()} proposal for "${project.title}".`,
       ]
     )
     .catch(() => {});

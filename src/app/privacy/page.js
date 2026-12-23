@@ -157,7 +157,7 @@ const sections = [
             actively submit prompts to AI assistant features.
           </li>
           <li>
-            <strong>Payment &amp; email services:</strong> Razorpay when integrated checkout flows are used, and transactional
+            <strong>Payment &amp; email services:</strong> Cashfree, which processes checkout payments and pays freelancers their share (it receives the payout bank or UPI details freelancers enter), and transactional
             email providers for account notices.
           </li>
           <li>

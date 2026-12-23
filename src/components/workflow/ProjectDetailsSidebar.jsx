@@ -7,7 +7,7 @@ const formatPosted = (iso) => {
   return `Posted ${days} day${days === 1 ? '' : 's'} ago`;
 };
 
-const money = (value) => `$${Number(value || 0).toLocaleString()}`;
+const money = (value) => `₹${Number(value || 0).toLocaleString()}`;
 
 function Fact({ label, value, note, accent = false }) {
   return (

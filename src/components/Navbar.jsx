@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, User, Bell, MessageSquare, Star, LogOut, FileText, Settings, Briefcase, ArrowLeft, ShieldCheck } from 'lucide-react';
+import { Search, User, Bell, MessageSquare, Star, LogOut, ArrowLeft } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useRouter, usePathname } from 'next/navigation';
 import NotificationSidebar from './NotificationSidebar';
@@ -27,9 +27,10 @@ const SHELL_PAGE_HEADINGS = {
   '/client/settings': { title: 'Settings', sub: 'Manage your account, privacy and preferences.' },
   // Freelancer pages
   '/freelancer/messages': { title: 'Messages', sub: 'Chat with clients about shortlisted proposals and active contracts.' },
+  '/ai': { title: 'Ask AI', sub: 'Find work, shortlist talent and draft proposals with Marketplace AI.' },
   '/freelancer/find-projects': { title: 'Find Work', sub: 'Browse live opportunities and submit tailored proposals.' },
   '/freelancer/applications': { title: 'Proposals & Discussions', sub: 'Track submitted proposals, shortlisted conversations, and structured offers.' },
-  '/freelancer/projects': { title: 'Project Discussions & Offers', sub: 'Coordinate shortlisted work, pre-contract terms, and offer revisions.' },
+  '/freelancer/projects': { title: 'Project Details', sub: 'Track your proposal, contract, milestones and deliverables.' },
   '/freelancer/contracts': { title: 'Contracts Management', sub: 'Review drafts, accept final agreements, submit milestones, and confirm payments.' },
   '/freelancer/milestones': { title: 'Milestones & Deliverables', sub: 'Submit deliverables and track approval status independently from payment confirmation.' },
   '/freelancer/earnings': { title: 'Earnings & Payment Ledger', sub: 'Verify external UPI and bank transfers recorded across your contracts.' },
@@ -191,7 +192,8 @@ export default function Navbar() {
   const isClientRoute = Boolean(pathname?.startsWith('/client'));
   const isFreelancerRoute = Boolean(pathname?.startsWith('/freelancer'));
   const isAdminRoute = Boolean(pathname?.startsWith('/admin'));
-  const isShellArea = Boolean((user && (isClientRoute || isFreelancerRoute)) || isAdminRoute);
+  const isAiRoute = pathname === '/ai';
+  const isShellArea = Boolean((user && (isClientRoute || isFreelancerRoute || isAiRoute)) || isAdminRoute);
   const isClientArea = Boolean(user && (isClient || isClientRoute));
   const pageHeading = Object.entries(SHELL_PAGE_HEADINGS)
     .sort((a, b) => b[0].length - a[0].length)
@@ -389,38 +391,6 @@ export default function Navbar() {
                           <p className="text-xs text-gray-400 truncate">{user.email}</p>
                         </div>
 
-                        {user.role?.toLowerCase() === 'client' ? (
-                          <Link href="/client/dashboard">
-                            <div
-                              onClick={() => setIsDropdownOpen(false)}
-                              className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
-                            >
-                              <Briefcase className="w-4 h-4 text-emerald-600" />
-                              Client Dashboard
-                            </div>
-                          </Link>
-                        ) : (
-                          <Link href="/freelancer/dashboard">
-                            <div
-                              onClick={() => setIsDropdownOpen(false)}
-                              className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
-                            >
-                              <Briefcase className="w-4 h-4 text-emerald-600" />
-                              Freelancer Dashboard
-                            </div>
-                          </Link>
-                        )}
-
-                        <Link href="/admin">
-                          <div
-                            onClick={() => setIsDropdownOpen(false)}
-                            className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
-                          >
-                            <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                            Admin Control Center
-                          </div>
-                        </Link>
-
                         <Link href={`/${user.role?.toLowerCase() === 'client' ? 'client' : 'freelancer'}/profile`}>
                           <div
                             onClick={() => setIsDropdownOpen(false)}
@@ -428,44 +398,6 @@ export default function Navbar() {
                           >
                             <User className="w-4 h-4 text-gray-400" />
                             My Profile
-                          </div>
-                        </Link>
-
-                        <Link
-                          href={
-                            user.role?.toLowerCase() === 'client'
-                              ? '/client/proposals'
-                              : '/freelancer/applications'
-                          }
-                        >
-                          <div
-                            onClick={() => setIsDropdownOpen(false)}
-                            className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
-                          >
-                            <Briefcase className="w-4 h-4 text-gray-400" />
-                            {user.role?.toLowerCase() === 'client'
-                              ? 'Proposals Received'
-                              : 'My Applications'}
-                          </div>
-                        </Link>
-
-                        <Link href={`/${user.role?.toLowerCase() === 'client' ? 'client' : 'freelancer'}/contracts`}>
-                          <div
-                            onClick={() => setIsDropdownOpen(false)}
-                            className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
-                          >
-                            <FileText className="w-4 h-4 text-gray-400" />
-                            My Contracts
-                          </div>
-                        </Link>
-
-                        <Link href={`/${user.role?.toLowerCase() === 'client' ? 'client' : 'freelancer'}/settings`}>
-                          <div
-                            onClick={() => setIsDropdownOpen(false)}
-                            className="flex items-center gap-3 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 cursor-pointer transition-colors"
-                          >
-                            <Settings className="w-4 h-4 text-gray-400" />
-                            Settings
                           </div>
                         </Link>
 

@@ -602,7 +602,7 @@ export default function FloatingListTable({
 
                   {/* Amount */}
                   <div className="text-[13.5px] font-medium text-gray-900 tabular-nums whitespace-nowrap">
-                    {row.amountLabel || `$${Number(row.amount || 0).toLocaleString()}`}
+                    {row.amountLabel || `₹${Number(row.amount || 0).toLocaleString()}`}
                   </div>
 
                   {/* Status Pastel Pill */}

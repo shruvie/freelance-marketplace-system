@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import AuthShell from '@/components/AuthShell';
+import EmailOtpVerify from '@/components/EmailOtpVerify';
 import { motion } from 'framer-motion';
 import { api } from '@/lib/api';
 import { Eye, EyeOff } from 'lucide-react';
@@ -16,6 +17,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [activeRole, setActiveRole] = useState('Freelancer');
+  const [verify, setVerify] = useState(null); // { email, sent } when the account still needs email verification
 
   const roles = ['Freelancer', 'Admin', 'Client'];
 
@@ -61,14 +63,7 @@ export default function Login() {
     },
   });
 
-  const handleLogin = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    try {
-      const data = await api.auth.login(email, password);
-      localStorage.setItem('token', data.access_token);
-      toast.success('Signed in successfully!');
-      
+  const routeAfterSignIn = async () => {
       try {
         const userData = await api.auth.me();
         const role = userData?.role?.toLowerCase();
@@ -86,7 +81,31 @@ export default function Login() {
       } catch (err) {
         window.location.href = '/onboarding';
       }
+  };
+
+  const handleLogin = async (e) => {
+    e?.preventDefault?.();
+    setLoading(true);
+    try {
+      const data = await api.auth.login(email.trim(), password);
+      localStorage.setItem('token', data.access_token);
+      toast.success('Signed in successfully!');
+      await routeAfterSignIn();
     } catch (err) {
+      if (err.code === 'EMAIL_NOT_VERIFIED') {
+        const cleanEmail = email.trim().toLowerCase();
+        let sent = true;
+        try {
+          await api.auth.sendOtp(cleanEmail);
+        } catch (sendErr) {
+          // A code sent less than a minute ago is still valid; anything else needs "Send code".
+          sent = Boolean(sendErr.retryAfter);
+          if (!sendErr.retryAfter) toast.error(sendErr.message || 'Could not send code');
+        }
+        setVerify({ email: cleanEmail, sent });
+        setLoading(false);
+        return;
+      }
       const msg = err.message === 'Failed to fetch'
         ? 'Unable to connect to server. Please check your connection or backend.'
         : (err.message || 'Login failed');
@@ -97,6 +116,23 @@ export default function Login() {
 
   return (
     <AuthShell imageSrc="/login/signin_img.webp">
+      {verify ? (
+        <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} className="max-w-md w-full mx-auto">
+          <EmailOtpVerify
+            email={verify.email}
+            codeSent={verify.sent}
+            onVerified={(result) => {
+              if (result?.access_token) {
+                toast.success('Email verified!');
+                return routeAfterSignIn();
+              }
+              setVerify(null);
+              return handleLogin();
+            }}
+            onBack={() => setVerify(null)}
+          />
+        </motion.div>
+      ) : (
         <motion.div
           initial={{ opacity: 0, x: 20 }}
           animate={{ opacity: 1, x: 0 }}
@@ -143,9 +179,17 @@ export default function Login() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-2 uppercase tracking-wide">
-                Password
-              </label>
+              <div className="flex items-center justify-between mb-2">
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide">
+                  Password
+                </label>
+                <Link
+                  href={`/forgot-password${email.trim() ? `?email=${encodeURIComponent(email.trim())}` : ''}`}
+                  className="text-xs font-medium text-[#34C759] hover:text-[#2EB350]"
+                >
+                  Forgot password?
+                </Link>
+              </div>
               <div className="relative">
                 <input
                   type={showPassword ? "text" : "password"}
@@ -223,6 +267,7 @@ export default function Login() {
             </Link>
           </p>
         </motion.div>
+      )}
     </AuthShell>
   );
 }

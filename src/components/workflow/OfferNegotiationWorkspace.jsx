@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft,
+  ArrowRight,
   Calendar,
   CheckCircle2,
   Edit3,
@@ -14,14 +15,13 @@ import {
   History,
   Info,
   MessageSquare,
-  Plus,
   Send,
-  Trash2,
   XCircle,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import Sidebar from '@/components/workflow/Sidebar';
 import StatusBadge from '@/components/workflow/StatusBadge';
+import OfferStepForm from '@/components/workflow/OfferStepForm';
 import toast from 'react-hot-toast';
 
 const INPUT_CLS =
@@ -77,7 +77,7 @@ const serializeDeliverableRows = (items) =>
     })
     .join('\n');
 
-const currencyPrefix = (cur) => (cur === 'INR' ? '₹' : cur === 'USD' || !cur ? '$' : `${cur} `);
+const currencyPrefix = (cur) => (cur === 'INR' || !cur ? '₹' : cur === 'USD' ? '$' : `${cur} `);
 
 /**
  * Full page by default. With `panel` it renders in a sidebar instead:
@@ -89,6 +89,7 @@ export default function OfferNegotiationWorkspace({
   initialProposalId = null,
   initialFreelancerId = null,
   initialContractId = null,
+  initialVersionNumber = null,
   rolePrefix = '',
   panel = null,
   onClose,
@@ -102,37 +103,44 @@ export default function OfferNegotiationWorkspace({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedVersion, setSelectedVersion] = useState(null);
   const [mode, setMode] = useState('view'); // 'view' | 'create' | 'edit_draft' | 'counteroffer'
+  const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [responseNote, setResponseNote] = useState('');
 
   const [form, setForm] = useState({
+    use_milestones: null,
     scope_summary: '',
     deliverables: '',
     total_price: '',
-    currency: 'USD',
+    currency: 'INR',
     estimated_start_date: toDateInput(null, 1),
     completion_deadline: toDateInput(null, 21),
-    revision_policy: 'Up to 2 rounds of revisions per milestone included within 5 business days of submission.',
-    payment_arrangement: 'Milestone-based external UPI / Bank Transfer upon client milestone approval',
+    revision_policy: '',
+    payment_arrangement: '',
     additional_terms: '',
     change_summary: '',
     deliverable_items: [{ name: '', format: 'Link', description: '' }],
     milestones: [
       {
-        title: 'Milestone 1 — Core Deliverable',
+        title: '',
         description: '',
         deliverables: '',
         amount: '',
         due_date: toDateInput(null, 21),
+        deliverable_items: [{ name: '', format: 'Link' }],
       },
     ],
   });
 
   const populateFormFromVersion = useCallback((ver, fallbackProject = null, fallbackProposal = null) => {
+    setStep(1);
     if (ver) {
       const parsedDelivs = parseDeliverableRows(ver.deliverables);
+      const isSingleDelivery =
+        ver.milestones?.length === 1 && ver.milestones[0]?.title === 'Full Project Delivery';
       setForm({
+        use_milestones: ver.milestones?.length > 0 ? !isSingleDelivery : false,
         scope_summary: ver.scopeSummary || '',
         deliverables: ver.deliverables || '',
         deliverable_items:
@@ -144,31 +152,40 @@ export default function OfferNegotiationWorkspace({
               }))
             : [{ name: ver.deliverables || '', format: 'Link', description: '' }],
         total_price: ver.totalPrice != null ? String(ver.totalPrice) : '',
-        currency: ver.currency || 'USD',
+        currency: ver.currency || 'INR',
         estimated_start_date: toDateInput(ver.estimatedStartDate, 1),
         completion_deadline: toDateInput(ver.completionDeadline, 21),
-        revision_policy:
-          ver.revisionPolicy || 'Up to 2 rounds of revisions per milestone included.',
-        payment_arrangement:
-          ver.paymentArrangement || 'Milestone-based external UPI / Bank Transfer upon milestone approval',
+        revision_policy: ver.revisionPolicy || '',
+        payment_arrangement: ver.paymentArrangement || '',
         additional_terms: ver.additionalTerms || '',
         change_summary: '',
         milestones:
-          ver.milestones?.length > 0
-            ? ver.milestones.map((m) => ({
-                title: m.title || '',
-                description: m.description || '',
-                deliverables: m.deliverables || m.description || '',
-                amount: m.amount != null ? String(m.amount) : '',
-                due_date: toDateInput(m.dueDate, 14),
-              }))
+          ver.milestones?.length > 0 && !isSingleDelivery
+            ? ver.milestones.map((m) => {
+                const msParsed = parseDeliverableRows(m.deliverables || m.description);
+                return {
+                  title: m.title || '',
+                  description: m.description || '',
+                  deliverables: m.deliverables || m.description || '',
+                  amount: m.amount != null ? String(m.amount) : '',
+                  due_date: toDateInput(m.dueDate, 14),
+                  deliverable_items:
+                    msParsed.length > 0
+                      ? msParsed.map((d) => ({
+                          name: d.name,
+                          format: d.format === '—' ? 'Link' : d.format,
+                        }))
+                      : [{ name: m.deliverables || m.description || '', format: 'Link' }],
+                };
+              })
             : [
                 {
-                  title: 'Milestone 1',
+                  title: '',
                   description: '',
                   deliverables: '',
                   amount: ver.totalPrice != null ? String(ver.totalPrice) : '',
                   due_date: toDateInput(ver.completionDeadline, 21),
+                  deliverable_items: [{ name: '', format: 'Link' }],
                 },
               ],
       });
@@ -177,24 +194,26 @@ export default function OfferNegotiationWorkspace({
       const start = toDateInput(null, 1);
       const end = toDateInput(fallbackProject.deadline, 21);
       setForm({
-        scope_summary: fallbackProject.description || '',
-        deliverables: `Complete delivery for ${fallbackProject.title} | Link`,
-        deliverable_items: [{ name: `Complete delivery for ${fallbackProject.title}`, format: 'Link', description: '' }],
+        use_milestones: null,
+        scope_summary: '',
+        deliverables: '',
+        deliverable_items: [{ name: '', format: 'Link', description: '' }],
         total_price: String(price),
-        currency: 'USD',
+        currency: 'INR',
         estimated_start_date: start,
         completion_deadline: end,
-        revision_policy: 'Up to 2 rounds of revisions per milestone included within 5 business days of submission.',
-        payment_arrangement: 'Milestone-based external UPI / Bank Transfer upon client milestone approval',
+        revision_policy: '',
+        payment_arrangement: '',
         additional_terms: '',
-        change_summary: 'Initial structured offer terms',
+        change_summary: '',
         milestones: [
           {
-            title: `Phase 1 — ${fallbackProject.title}`,
-            description: 'Core project deliverables and walkthrough',
-            deliverables: 'Production-ready deliverables and documentation',
+            title: '',
+            description: '',
+            deliverables: '',
             amount: String(price),
             due_date: end,
+            deliverable_items: [{ name: '', format: 'Link' }],
           },
         ],
       });
@@ -233,7 +252,13 @@ export default function OfferNegotiationWorkspace({
 
       setOffer(loadedOffer);
       if (loadedOffer?.currentVersion) {
-        setSelectedVersion(loadedOffer.currentVersion);
+        const requestedVer =
+          initialVersionNumber != null
+            ? (loadedOffer.versions || []).find(
+                (v) => Number(v.versionNumber) === Number(initialVersionNumber)
+              )
+            : null;
+        setSelectedVersion(requestedVer || loadedOffer.currentVersion);
         if (
           loadedOffer.currentVersion.status === 'Draft' &&
           loadedOffer.currentVersion.authorId === me.id
@@ -255,7 +280,7 @@ export default function OfferNegotiationWorkspace({
     } finally {
       setLoading(false);
     }
-  }, [projectId, initialOfferId, initialProposalId, initialFreelancerId, panel, populateFormFromVersion]);
+  }, [projectId, initialOfferId, initialProposalId, initialFreelancerId, initialVersionNumber, panel, populateFormFromVersion]);
 
   useEffect(() => {
     loadData();
@@ -276,6 +301,7 @@ export default function OfferNegotiationWorkspace({
           deliverables: '',
           amount: '',
           due_date: prev.completion_deadline || toDateInput(null, 21),
+          deliverable_items: [{ name: '', format: 'Link' }],
         },
       ],
     }));
@@ -299,36 +325,165 @@ export default function OfferNegotiationWorkspace({
     }));
   };
 
+  const distributeMilestonesEvenly = () => {
+    const count = form.milestones.length;
+    if (!count || totalNumeric <= 0) return;
+    const totalCents = Math.round(totalNumeric * 100);
+    const baseCents = Math.floor(totalCents / count);
+    const remainder = totalCents - baseCents * count;
+    setForm((prev) => ({
+      ...prev,
+      milestones: prev.milestones.map((m, i) => ({
+        ...m,
+        amount: String((baseCents + (i === count - 1 ? remainder : 0)) / 100),
+      })),
+    }));
+  };
+
+  const validateStep = (targetStep) => {
+    if (targetStep === 1) {
+      if (!String(form.scope_summary || '').trim()) {
+        toast.error('Please enter a project scope summary');
+        return false;
+      }
+      if (!Number.isFinite(totalNumeric) || totalNumeric <= 0) {
+        toast.error('Total agreed price must be greater than 0');
+        return false;
+      }
+      if (!form.estimated_start_date || !form.completion_deadline) {
+        toast.error('Please select both estimated start date and completion deadline');
+        return false;
+      }
+      if (new Date(form.completion_deadline) < new Date(form.estimated_start_date)) {
+        toast.error('Completion deadline cannot be earlier than start date');
+        return false;
+      }
+      return true;
+    }
+
+    if (targetStep === 2) {
+      if (form.use_milestones !== true && form.use_milestones !== false) {
+        toast.error('Please select whether you want to create milestones');
+        return false;
+      }
+      if (form.use_milestones === true) {
+        if (!form.milestones.length) {
+          toast.error('Add at least one milestone');
+          return false;
+        }
+        for (let i = 0; i < form.milestones.length; i += 1) {
+          const ms = form.milestones[i];
+          if (!String(ms.title || '').trim()) {
+            toast.error(`Milestone #${i + 1} title is required`);
+            return false;
+          }
+          const amt = Number(ms.amount);
+          if (!Number.isFinite(amt) || amt < 0) {
+            toast.error(`Milestone #${i + 1} requires a valid non-negative amount`);
+            return false;
+          }
+          if (!ms.due_date) {
+            toast.error(`Milestone #${i + 1} due date is required`);
+            return false;
+          }
+          if (
+            new Date(ms.due_date) < new Date(form.estimated_start_date) ||
+            new Date(ms.due_date) > new Date(form.completion_deadline)
+          ) {
+            toast.error(`Milestone #${i + 1} due date must fall between start date and completion deadline`);
+            return false;
+          }
+          const hasDelivs = (ms.deliverable_items || []).some((d) => String(d.name || '').trim());
+          if (!hasDelivs) {
+            toast.error(`Add at least one deliverable inside Milestone #${i + 1}`);
+            return false;
+          }
+        }
+        if (sumDiff > 1) {
+          toast.error(
+            `Milestone amounts (${form.currency} ${milestoneSum.toLocaleString()}) must equal total agreed price (${form.currency} ${totalNumeric.toLocaleString()})`
+          );
+          return false;
+        }
+      } else {
+        const hasSingleDeliv = (form.deliverable_items || []).some((d) => String(d.name || '').trim());
+        if (!hasSingleDeliv) {
+          toast.error('Add at least one project deliverable');
+          return false;
+        }
+      }
+      return true;
+    }
+
+    return true;
+  };
+
   const buildOfferRequestBody = (saveAsDraft) => {
-    const hasStructured = Array.isArray(form.deliverable_items);
-    const serializedDelivs = serializeDeliverableRows(form.deliverable_items);
+    const usingMilestones = form.use_milestones === true;
+    let serializedTopDelivs = '';
+    let payloadMilestones = [];
+
+    if (usingMilestones) {
+      const aggregatedRows = [];
+      payloadMilestones = form.milestones.map((m) => {
+        const items = (m.deliverable_items || []).filter((d) => String(d.name || '').trim());
+        aggregatedRows.push(...items);
+        const msText = serializeDeliverableRows(items);
+        return {
+          title: m.title,
+          description: msText,
+          deliverables: msText,
+          amount: Number(m.amount),
+          due_date: m.due_date,
+        };
+      });
+      serializedTopDelivs = serializeDeliverableRows(aggregatedRows);
+    } else {
+      serializedTopDelivs = serializeDeliverableRows(form.deliverable_items);
+      payloadMilestones = [
+        {
+          title: 'Full Project Delivery',
+          description: serializedTopDelivs,
+          deliverables: serializedTopDelivs,
+          amount: Number(form.total_price),
+          due_date: form.completion_deadline,
+        },
+      ];
+    }
+
     return {
       project_id: Number(projectId),
       proposal_id: discussion?.proposal?.id || (initialProposalId ? Number(initialProposalId) : null),
       freelancer_id: discussion?.freelancer?.id || (initialFreelancerId ? Number(initialFreelancerId) : null),
       scope_summary: form.scope_summary,
-      deliverables: hasStructured ? serializedDelivs : form.deliverables,
+      deliverables: serializedTopDelivs || form.deliverables,
       total_price: Number(form.total_price),
       currency: form.currency,
       estimated_start_date: form.estimated_start_date,
       completion_deadline: form.completion_deadline,
-      revision_policy: form.revision_policy,
+      revision_policy: form.revision_policy || '',
       payment_arrangement: form.payment_arrangement,
       additional_terms: form.additional_terms || null,
-      change_summary: form.change_summary || null,
+      change_summary: null,
       save_as_draft: saveAsDraft,
-      milestones: form.milestones.map((m) => ({
-        title: m.title,
-        description: m.description || m.deliverables,
-        deliverables: m.deliverables || m.description,
-        amount: Number(m.amount),
-        due_date: m.due_date,
-      })),
+      milestones: payloadMilestones,
     };
   };
 
   const handleSubmitForm = async (saveAsDraft = false) => {
     if (busy) return;
+    if (!validateStep(1)) {
+      setStep(1);
+      return;
+    }
+    if (!validateStep(2)) {
+      setStep(2);
+      return;
+    }
+    if (!String(form.payment_arrangement || '').trim()) {
+      toast.error('Pick at least one payment method');
+      return;
+    }
     setBusy(true);
     try {
       const body = buildOfferRequestBody(saveAsDraft);
@@ -458,311 +613,65 @@ export default function OfferNegotiationWorkspace({
   const contractBase = rolePrefix ? `/${rolePrefix}/contracts` : '/contracts';
 
   const formFields = (
-    <div className="@container space-y-4">
-      <div>
-        <label className="block text-xs font-medium text-gray-700 mb-1.5">
-          Project Scope Summary
-        </label>
-        <textarea
-          rows={3}
-          value={form.scope_summary}
-          onChange={(e) => setForm((p) => ({ ...p, scope_summary: e.target.value }))}
-          placeholder="Define exact scope, architecture, and boundaries..."
-          className={INPUT_CLS}
-        />
-      </div>
-
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <label className="block text-xs font-medium text-gray-700">Deliverables</label>
-          <button
-            type="button"
-            onClick={() =>
-              setForm((p) => ({
-                ...p,
-                deliverable_items: [...(p.deliverable_items || []), { name: '', format: 'Link', description: '' }],
-              }))
-            }
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F5F7F8] hover:bg-gray-200/70 text-[11px] font-medium text-gray-700 cursor-pointer"
-          >
-            <Plus className="w-3 h-3" /> Add item
-          </button>
-        </div>
-        <div className="space-y-2">
-          {(form.deliverable_items || []).map((item, idx) => (
-            <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-              <input
-                type="text"
-                value={item.name}
-                onChange={(e) =>
-                  setForm((p) => ({
-                    ...p,
-                    deliverable_items: p.deliverable_items.map((it, i) =>
-                      i === idx ? { ...it, name: e.target.value } : it
-                    ),
-                  }))
-                }
-                placeholder="Deliverable (e.g. Figma Design)"
-                className={`col-span-5 ${INPUT_CLS}`}
-              />
-              <input
-                type="text"
-                value={item.format}
-                onChange={(e) =>
-                  setForm((p) => ({
-                    ...p,
-                    deliverable_items: p.deliverable_items.map((it, i) =>
-                      i === idx ? { ...it, format: e.target.value } : it
-                    ),
-                  }))
-                }
-                placeholder="Format (Link, .svg)"
-                className={`col-span-3 ${INPUT_CLS}`}
-              />
-              <div className="col-span-4 flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={item.description}
-                  onChange={(e) =>
-                    setForm((p) => ({
-                      ...p,
-                      deliverable_items: p.deliverable_items.map((it, i) =>
-                        i === idx ? { ...it, description: e.target.value } : it
-                      ),
-                    }))
-                  }
-                  placeholder="Description (optional)"
-                  className={INPUT_CLS}
-                />
-                {form.deliverable_items.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setForm((p) => ({
-                        ...p,
-                        deliverable_items: p.deliverable_items.filter((_, i) => i !== idx),
-                      }))
-                    }
-                    className="p-2 text-gray-400 hover:text-red-500 cursor-pointer shrink-0"
-                    aria-label="Remove deliverable"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-3">
-        <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">Currency</label>
-          <select
-            value={form.currency}
-            onChange={(e) => setForm((p) => ({ ...p, currency: e.target.value }))}
-            className={INPUT_CLS}
-          >
-            <option value="USD">USD ($)</option>
-            <option value="INR">INR</option>
-          </select>
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
-            Total Agreed Price
-          </label>
-          <input
-            type="number"
-            min="1"
-            step="0.01"
-            value={form.total_price}
-            onChange={(e) => setForm((p) => ({ ...p, total_price: e.target.value }))}
-            className={INPUT_CLS}
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
-            Estimated Start Date
-          </label>
-          <input
-            type="date"
-            value={form.estimated_start_date}
-            onChange={(e) => setForm((p) => ({ ...p, estimated_start_date: e.target.value }))}
-            className={INPUT_CLS}
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
-            Completion Deadline
-          </label>
-          <input
-            type="date"
-            value={form.completion_deadline}
-            onChange={(e) => setForm((p) => ({ ...p, completion_deadline: e.target.value }))}
-            className={INPUT_CLS}
-          />
-        </div>
-      </div>
-
-      {/* Dynamic Milestones Builder */}
-      <div className="space-y-3 pt-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-medium text-gray-900">Milestones & Schedule</h3>
-            <p className="text-[11.5px] text-gray-500">
-              Sum:{' '}
-              <span className={sumDiff <= 1 && totalNumeric > 0 ? 'text-emerald-700 font-medium' : 'text-red-600 font-medium'}>
-                {form.currency} {milestoneSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>{' '}
-              / Target: {form.currency} {totalNumeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={addMilestone}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium hover:bg-emerald-100 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Milestone
-          </button>
-        </div>
-
-        <div className="space-y-3">
-          {form.milestones.map((ms, idx) => (
-            <div
-              key={idx}
-              className="p-4 rounded-xl bg-[#FAFAFB] border border-gray-200/80 space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-gray-700">Milestone #{idx + 1}</span>
-                <button
-                  type="button"
-                  onClick={() => removeMilestone(idx)}
-                  className="text-xs text-gray-400 hover:text-red-600 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Remove
-                </button>
-              </div>
-              <div className="grid grid-cols-2 @2xl:grid-cols-12 gap-3">
-                <div className="col-span-2 @2xl:col-span-6">
-                  <label className="block text-[11px] text-gray-500 mb-1">Title</label>
-                  <input
-                    type="text"
-                    value={ms.title}
-                    onChange={(e) => updateMilestone(idx, { title: e.target.value })}
-                    placeholder="e.g., Backend API & Database Setup"
-                    className={INPUT_CLS}
-                  />
-                </div>
-                <div className="@2xl:col-span-3">
-                  <label className="block text-[11px] text-gray-500 mb-1">Amount ({form.currency})</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={ms.amount}
-                    onChange={(e) => updateMilestone(idx, { amount: e.target.value })}
-                    className={INPUT_CLS}
-                  />
-                </div>
-                <div className="@2xl:col-span-3">
-                  <label className="block text-[11px] text-gray-500 mb-1">Due Date</label>
-                  <input
-                    type="date"
-                    value={ms.due_date}
-                    onChange={(e) => updateMilestone(idx, { due_date: e.target.value })}
-                    className={INPUT_CLS}
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-[11px] text-gray-500 mb-1">Milestone Deliverables</label>
-                <input
-                  type="text"
-                  value={ms.deliverables}
-                  onChange={(e) => updateMilestone(idx, { deliverables: e.target.value, description: e.target.value })}
-                  placeholder="Exact deliverables required for approval of this milestone..."
-                  className={INPUT_CLS}
-                />
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-4">
-        <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
-            Payment Arrangement
-          </label>
-          <input
-            type="text"
-            value={form.payment_arrangement}
-            onChange={(e) => setForm((p) => ({ ...p, payment_arrangement: e.target.value }))}
-            placeholder="e.g., External UPI / Bank transfer upon milestone approval"
-            className={INPUT_CLS}
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1.5">
-            Revision Policy
-          </label>
-          <input
-            type="text"
-            value={form.revision_policy}
-            onChange={(e) => setForm((p) => ({ ...p, revision_policy: e.target.value }))}
-            placeholder="e.g., 2 revision rounds included per milestone"
-            className={INPUT_CLS}
-          />
-        </div>
-      </div>
-
-      <div>
-        <label className="block text-xs font-medium text-gray-700 mb-1.5">
-          Additional Terms (Optional)
-        </label>
-        <textarea
-          rows={2}
-          value={form.additional_terms}
-          onChange={(e) => setForm((p) => ({ ...p, additional_terms: e.target.value }))}
-          placeholder="Dependencies, access requirements, communication cadence..."
-          className={INPUT_CLS}
-        />
-      </div>
-
-      <div>
-        <label className="block text-xs font-medium text-gray-700 mb-1.5">
-          Summary of Changes / Note (Optional)
-        </label>
-        <input
-          type="text"
-          value={form.change_summary}
-          onChange={(e) => setForm((p) => ({ ...p, change_summary: e.target.value }))}
-          placeholder="Briefly describe what changed or why these terms work..."
-          className={INPUT_CLS}
-        />
-      </div>
-    </div>
+    <OfferStepForm
+      step={step}
+      onStepChange={setStep}
+      form={form}
+      setForm={setForm}
+      milestoneSum={milestoneSum}
+      totalNumeric={totalNumeric}
+      sumDiff={sumDiff}
+      onAddMilestone={addMilestone}
+      onUpdateMilestone={updateMilestone}
+      onRemoveMilestone={removeMilestone}
+      onDistributeEvenly={distributeMilestonesEvenly}
+    />
   );
 
   const formButtons = (
     <>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => handleSubmitForm(true)}
-        className="px-5 py-2.5 rounded-xl border border-gray-200/80 text-xs font-medium text-gray-700 hover:bg-[#F5F7F8] cursor-pointer disabled:opacity-50"
-      >
-        Save as Draft
-      </button>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => handleSubmitForm(false)}
-        className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium cursor-pointer disabled:opacity-50"
-      >
-        <Send className="w-3.5 h-3.5" />
-        {busy ? 'Submitting...' : mode === 'counteroffer' ? 'Send Counteroffer' : 'Send Formal Offer'}
-      </button>
+      {step > 1 && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setStep((s) => Math.max(1, s - 1))}
+          className="px-4 py-2.5 rounded-xl border border-gray-200/80 text-xs font-medium text-gray-700 hover:bg-[#F5F7F8] cursor-pointer disabled:opacity-50"
+        >
+          Back
+        </button>
+      )}
+      {step < 3 ? (
+        <button
+          type="button"
+          onClick={() => {
+            if (validateStep(step)) setStep((s) => Math.min(3, s + 1));
+          }}
+          className="inline-flex items-center gap-1.5 px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium cursor-pointer"
+        >
+          {step === 1 ? 'Next: Milestones' : 'Next: Review Terms'}
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      ) : (
+        <>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => handleSubmitForm(true)}
+            className="px-5 py-2.5 rounded-xl border border-gray-200/80 text-xs font-medium text-gray-700 hover:bg-[#F5F7F8] cursor-pointer disabled:opacity-50"
+          >
+            Save as Draft
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => handleSubmitForm(false)}
+            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5" />
+            {busy ? 'Submitting...' : mode === 'counteroffer' ? 'Send Counteroffer' : 'Send Formal Offer'}
+          </button>
+        </>
+      )}
     </>
   );
 
@@ -810,10 +719,12 @@ export default function OfferNegotiationWorkspace({
           <span className="text-[11.5px] font-medium text-gray-400 block">Payment</span>
           <span className="text-gray-800">{displayVer.paymentArrangement}</span>
         </div>
-        <div>
-          <span className="text-[11.5px] font-medium text-gray-400 block">Revisions</span>
-          <span className="text-gray-800">{displayVer.revisionPolicy}</span>
-        </div>
+        {displayVer.revisionPolicy && (
+          <div>
+            <span className="text-[11.5px] font-medium text-gray-400 block">Revisions</span>
+            <span className="text-gray-800">{displayVer.revisionPolicy}</span>
+          </div>
+        )}
         {displayVer.additionalTerms && (
           <div>
             <span className="text-[11.5px] font-medium text-gray-400 block">Additional terms</span>
@@ -831,9 +742,8 @@ export default function OfferNegotiationWorkspace({
       <div className="space-y-2.5">
         <h3 className="text-[15px] font-medium text-gray-900">Deliverables</h3>
         <div className="grid grid-cols-12 gap-3 px-4 text-[12px] font-medium text-gray-400">
-          <span className="col-span-5">Deliverables</span>
-          <span className="col-span-3">Format</span>
-          <span className="col-span-4">Description</span>
+          <span className="col-span-8">Deliverables</span>
+          <span className="col-span-4">Format</span>
         </div>
         <div className="space-y-2">
           {parsedDeliverables.length > 0 ? (
@@ -842,9 +752,8 @@ export default function OfferNegotiationWorkspace({
                 key={idx}
                 className="rounded-2xl border border-gray-100 bg-white px-4 py-3.5 grid grid-cols-12 gap-3 items-center text-[13px]"
               >
-                <span className="col-span-5 text-gray-900 leading-snug break-words">{d.name}</span>
-                <span className="col-span-3 text-gray-700 break-words">{d.format || '—'}</span>
-                <span className="col-span-4 text-gray-500 leading-snug break-words">{d.description || ''}</span>
+                <span className="col-span-8 text-gray-900 leading-snug break-words">{d.name}</span>
+                <span className="col-span-4 text-gray-700 break-words">{d.format || '—'}</span>
               </div>
             ))
           ) : (
@@ -855,33 +764,46 @@ export default function OfferNegotiationWorkspace({
         </div>
       </div>
 
-      {/* Minimal Milestones */}
-      {displayVer.milestones?.length > 0 && (
-        <div className="space-y-2.5">
-          <h3 className="text-[15px] font-medium text-gray-900">Milestones</h3>
-          <div className="space-y-2">
-            {displayVer.milestones.map((m, idx) => (
-              <div
-                key={m.id || idx}
-                className="rounded-2xl border border-gray-100 bg-white px-4 py-3.5 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <p className="text-[13px] font-medium text-gray-900 truncate">
-                    {idx + 1}. {m.title}
-                  </p>
-                  <p className="text-[12px] text-gray-400 truncate">
-                    {m.deliverables || m.description || `Due ${formatDate(m.dueDate)}`}
-                    {(m.deliverables || m.description) && m.dueDate ? ` · Due ${formatDate(m.dueDate)}` : ''}
-                  </p>
-                </div>
-                <span className="text-[13.5px] font-medium text-gray-900 tabular-nums shrink-0">
-                  {currencyPrefix(displayVer.currency)}{Number(m.amount).toLocaleString()}
-                </span>
-              </div>
-            ))}
+      {/* Minimal Milestones (omitted for single non-milestone delivery) */}
+      {displayVer.milestones?.length > 0 &&
+        !(displayVer.milestones.length === 1 && displayVer.milestones[0]?.title === 'Full Project Delivery') && (
+          <div className="space-y-2.5">
+            <h3 className="text-[15px] font-medium text-gray-900">Milestones</h3>
+            <div className="space-y-2">
+              {displayVer.milestones.map((m, idx) => {
+                const msItems = parseDeliverableRows(m.deliverables || m.description);
+                return (
+                  <div
+                    key={m.id || idx}
+                    className="rounded-2xl border border-gray-100 bg-white px-4 py-3.5 flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-[13px] font-medium text-gray-900 truncate">
+                        {idx + 1}. {m.title}
+                      </p>
+                      {msItems.length > 0 ? (
+                        <ul className="text-[12px] text-gray-500 space-y-0.5">
+                          {msItems.map((it, dIdx) => (
+                            <li key={dIdx}>
+                              {it.name}
+                              {it.format && it.format !== '—' ? ` (${it.format})` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                      {m.dueDate && (
+                        <p className="text-[11px] text-gray-400">Due {formatDate(m.dueDate)}</p>
+                      )}
+                    </div>
+                    <span className="text-[13.5px] font-medium text-gray-900 tabular-nums shrink-0">
+                      {currencyPrefix(displayVer.currency)}{Number(m.amount).toLocaleString()}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        )}
     </div>
   );
 
@@ -1090,7 +1012,7 @@ export default function OfferNegotiationWorkspace({
         onClose={onClose}
         headerAction={historyBtn}
         dismissible={!editing || historyOpen}
-        widthClass="max-w-[580px]"
+        widthClass="max-w-[640px]"
         footer={
           loading || !discussion || historyOpen ? null : editing ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1215,7 +1137,7 @@ export default function OfferNegotiationWorkspace({
                     <div>
                       <dt className="text-gray-500">Proposed price</dt>
                       <dd className="font-medium text-gray-900">
-                        ${Number(discussion.proposal.proposedPrice || 0).toLocaleString()}
+                        ₹{Number(discussion.proposal.proposedPrice || 0).toLocaleString()}
                       </dd>
                     </div>
                     <div>

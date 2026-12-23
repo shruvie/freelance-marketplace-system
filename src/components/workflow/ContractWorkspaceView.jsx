@@ -27,12 +27,14 @@ import {
   Send,
   ShieldCheck,
   Trash2,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import UnderlineTabs from '@/components/UnderlineTabs';
 import StatusBadge from '@/components/workflow/StatusBadge';
+import DeliverableSubmitForm from '@/components/workflow/DeliverableSubmitForm';
 import toast from 'react-hot-toast';
 
 const INPUT_CLS =
@@ -72,6 +74,8 @@ export default function ContractWorkspaceView({
   initialTab = 'overview',
 }) {
   const [workspace, setWorkspace] = useState(null);
+  // Milestone whose inline "Upload deliverables" form is open (freelancer only)
+  const [uploadMsId, setUploadMsId] = useState(null);
   const [activeTab, setActiveTab] = useState(
     WORKSPACE_TABS.some((t) => t.value === initialTab) ? initialTab : 'overview'
   );
@@ -226,7 +230,7 @@ export default function ContractWorkspaceView({
       await api.contracts.recordPayment(contractId, {
         milestone_id: payForm.milestone_id ? Number(payForm.milestone_id) : null,
         amount: Number(payForm.amount),
-        currency: workspace?.contract?.currency || 'USD',
+        currency: workspace?.contract?.currency || 'INR',
         payment_method: payForm.payment_method,
         payment_reference: payForm.payment_reference.trim(),
         payment_date: payForm.payment_date,
@@ -295,7 +299,7 @@ export default function ContractWorkspaceView({
       scope_summary: cv.scopeSummary || '',
       deliverables: cv.deliverables || '',
       total_price: String(cv.totalPrice || ''),
-      currency: cv.currency || 'USD',
+      currency: cv.currency || 'INR',
       estimated_start_date: toDateInput(cv.estimatedStartDate, 0),
       completion_deadline: toDateInput(cv.completionDeadline, 30),
       revision_policy: cv.revisionPolicy || '',
@@ -1026,6 +1030,18 @@ export default function ContractWorkspaceView({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {!isClient &&
+                      contract.status === 'active' &&
+                      ['not_started', 'in_progress', 'revision_requested'].includes(m.status) &&
+                      uploadMsId !== m.id && (
+                        <button
+                          type="button"
+                          onClick={() => setUploadMsId(m.id)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium cursor-pointer"
+                        >
+                          <Upload className="w-3.5 h-3.5" /> Upload deliverables
+                        </button>
+                      )}
                     {!isClient && contract.status === 'active' && m.status === 'not_started' && (
                       <button
                         type="button"
@@ -1048,16 +1064,28 @@ export default function ContractWorkspaceView({
                     )}
                     <Link
                       href={`${baseContractsHref}/${contract.id}/milestones/${m.id}`}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+                      className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium ${
+                        isClient && m.status === 'submitted'
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          : 'border border-gray-200 bg-white hover:bg-[#F5F7F8] text-gray-800'
+                      }`}
                     >
-                      {isClient && m.status === 'submitted'
-                        ? 'Review Submission'
-                        : !isClient && ['not_started', 'in_progress', 'revision_requested'].includes(m.status)
-                          ? 'Open & Submit'
-                          : 'Milestone Details'}
+                      {isClient && m.status === 'submitted' ? 'Review Submission' : 'Milestone Details'}
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </Link>
                   </div>
+                  {uploadMsId === m.id && (
+                    <div className="basis-full">
+                      <DeliverableSubmitForm
+                        milestone={m}
+                        onCancel={() => setUploadMsId(null)}
+                        onSubmitted={() => {
+                          setUploadMsId(null);
+                          loadWorkspace(true);
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

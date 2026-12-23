@@ -32,8 +32,10 @@ import {
   completeMilestoneInDb,
   recordExternalPaymentInDb,
   confirmExternalPaymentInDb,
+  getContractReviewFromDb,
+  submitContractReviewInDb,
 } from '@/lib/workflow-db';
-import { createRazorpayOrder, verifyRazorpayPayment } from '@/lib/razorpay-server';
+import { createCashfreeOrder, verifyCashfreePayment, getPayoutAccount, savePayoutAccount } from '@/lib/cashfree-server';
 
 function jsonRes(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -76,7 +78,8 @@ export async function handleWorkflowProxy(req, targetPath, url) {
       const user = await requireAuthUser(req);
       const proposalId = url.searchParams.get('proposal_id');
       const freelancerId = url.searchParams.get('freelancer_id');
-      return jsonRes(await getProjectDiscussionFromDb(m[1], user, { proposalId, freelancerId }), 200);
+      const markRead = url.searchParams.get('mark_read') !== '0';
+      return jsonRes(await getProjectDiscussionFromDb(m[1], user, { proposalId, freelancerId, markRead }), 200);
     }
 
     m = cleanPath.match(/^discussions\/projects\/(\d+)\/messages$/);
@@ -252,6 +255,18 @@ export async function handleWorkflowProxy(req, targetPath, url) {
       return jsonRes(await recordExternalPaymentInDb(m[1], user, body), 201);
     }
 
+    m = cleanPath.match(/^contracts\/(\d+)\/reviews?$/);
+    if (m) {
+      const user = await requireAuthUser(req);
+      if (method === 'GET') {
+        return jsonRes(await getContractReviewFromDb(m[1], user), 200);
+      }
+      if (method === 'POST') {
+        const body = await req.json().catch(() => ({}));
+        return jsonRes(await submitContractReviewInDb(m[1], user, body), 201);
+      }
+    }
+
     m = cleanPath.match(/^contracts\/(\d+)$/);
     if (method === 'GET' && m) {
       const user = await requireAuthUser(req);
@@ -291,17 +306,25 @@ export async function handleWorkflowProxy(req, targetPath, url) {
       return jsonRes(await completeMilestoneInDb(m[1], user), 200);
     }
 
-    // Razorpay Checkout
+    // Cashfree Checkout (Easy Split: 10% platform fee, 90% to the freelancer)
     if (method === 'POST' && cleanPath === 'payments/create-order') {
       const user = await requireAuthUser(req);
       const body = await req.json().catch(() => ({}));
-      return jsonRes(await createRazorpayOrder(user, body), 201);
+      return jsonRes(await createCashfreeOrder(user, body), 201);
     }
 
     if (method === 'POST' && cleanPath === 'payments/verify-payment') {
       const user = await requireAuthUser(req);
       const body = await req.json().catch(() => ({}));
-      return jsonRes(await verifyRazorpayPayment(user, body), 200);
+      return jsonRes(await verifyCashfreePayment(user, body), 200);
+    }
+
+    // Freelancer payout account (Cashfree Easy Split vendor)
+    if (cleanPath === 'payouts/account' && (method === 'GET' || method === 'POST')) {
+      const user = await requireAuthUser(req);
+      if (method === 'GET') return jsonRes(await getPayoutAccount(user), 200);
+      const body = await req.json().catch(() => ({}));
+      return jsonRes(await savePayoutAccount(user, body), 200);
     }
 
     // External Payment Confirmation

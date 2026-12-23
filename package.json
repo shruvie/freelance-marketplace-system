@@ -16,7 +16,6 @@
     "lucide-react": "^1.49.0",
     "next": "16.3.7",
     "pg": "^8.23.1",
-    "razorpay": "^2.9.8",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-hot-toast": "^2.6.1"

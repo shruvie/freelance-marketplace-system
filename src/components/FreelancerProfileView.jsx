@@ -270,7 +270,7 @@ export default function FreelancerProfileView({ freelancer, actions = null, isOw
   );
 
   const stats = [
-    { key: 'rate', value: f.hourlyRate ? `$${f.hourlyRate}/hr` : 'Negotiable', label: 'Hourly rate' },
+    { key: 'rate', value: f.hourlyRate ? `₹${f.hourlyRate}/hr` : 'Negotiable', label: 'Hourly rate' },
     { key: 'jobs', value: String(f.completedProjectsCount || 0), label: 'Jobs completed' },
     {
       key: 'rating',
@@ -427,9 +427,9 @@ export default function FreelancerProfileView({ freelancer, actions = null, isOw
           {section === 'rate' ? (
             <div className="mt-6 space-y-3">
               <label className="block">
-                <span className="block text-[12px] text-white/70 mb-1">Hourly rate (USD)</span>
+                <span className="block text-[12px] text-white/70 mb-1">Hourly rate (₹)</span>
                 <span className="flex items-center gap-1.5 text-[20px] font-medium">
-                  $
+                  ₹
                   <input
                     value={draft.hourly_rate}
                     onChange={setField('hourly_rate')}

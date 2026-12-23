@@ -1,5 +1,5 @@
 'use client';
-import { PROFESSIONAL_TITLES, SKILLS_LIST } from '@/lib/profileOptions';
+import { PROFESSIONAL_TITLES, SERVICES, SKILLS_LIST } from '@/lib/profileOptions';
 import { Skeleton, SkeletonRegion, FormSkeleton } from '@/components/Skeleton';
 
 import { useState, useEffect, useRef } from 'react';
@@ -58,7 +58,7 @@ const EXPERIENCE_LEVELS = [
 
 const LOCATION_PREFS = ['Anywhere', 'My country', 'Similar time zone'];
 const COMMUNICATION_PREFS = ['Chat', 'Email', 'Video calls', 'No preference'];
-const CURRENCIES = ['USD', 'EUR', 'GBP', 'INR', 'AUD', 'CAD'];
+const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AUD', 'CAD'];
 
 const TIME_ZONES = (() => {
   try {
@@ -156,7 +156,7 @@ export default function Onboarding() {
     freelancer_location_pref: '',
     communication_pref: '',
     country: DEFAULT_COUNTRY,
-    currency: 'USD',
+    currency: 'INR',
     payment_method: ''
   });
 
@@ -168,6 +168,8 @@ export default function Onboarding() {
   const [showTitleSuggestions, setShowTitleSuggestions] = useState(false);
   const [skillInput, setSkillInput] = useState('');
   const [showSkillSuggestions, setShowSkillSuggestions] = useState(false);
+  const [serviceInput, setServiceInput] = useState('');
+  const [showServiceSuggestions, setShowServiceSuggestions] = useState(false);
 
   const handlePhotoUpload = (e) => {
     const file = e.target.files?.[0];
@@ -216,6 +218,7 @@ export default function Onboarding() {
   };
 
   const selectLocation = (displayName, country) => {
+    if (locationTimeout) clearTimeout(locationTimeout);
     setFormData(prev => ({ ...prev, location: displayName, country: country || prev.country }));
     setLocationSuggestions([]);
     setShowLocationSuggestions(false);
@@ -295,7 +298,7 @@ export default function Onboarding() {
             freelancer_location_pref: data.profile.freelancer_location_pref || '',
             communication_pref: data.profile.communication_pref || '',
             country: findCountryByName(data.profile.country)?.name || DEFAULT_COUNTRY,
-            currency: data.profile.currency || 'USD',
+            currency: data.profile.currency || 'INR',
             payment_method: data.profile.payment_method || ''
           }));
         }
@@ -585,7 +588,11 @@ export default function Onboarding() {
                       <li
                         key={place.place_id}
                         className="cursor-pointer select-none relative py-2 pl-3 pr-9 hover:bg-[#34C759] hover:text-white text-gray-900"
-                        onClick={() => selectLocation(place.display_name)}
+                        onMouseDown={(e) => {
+                          // Select before the input's blur hides the list (a click can be too slow).
+                          e.preventDefault();
+                          selectLocation(place.display_name);
+                        }}
                       >
                         <span className="block truncate">{place.display_name}</span>
                       </li>
@@ -807,13 +814,102 @@ export default function Onboarding() {
           <div className="space-y-6">
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-2">Services Offered</label>
-              <input
-                type="text"
-                value={formData.services_offered}
-                onChange={(e) => setFormData({ ...formData, services_offered: e.target.value })}
-                className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
-                placeholder="e.g. Frontend Development, App Design"
-              />
+              {(() => {
+                const selected = String(formData.services_offered || '')
+                  .split(',')
+                  .map((v) => v.trim())
+                  .filter(Boolean);
+                const save = (list) => setFormData((prev) => ({ ...prev, services_offered: list.join(', ') }));
+                const add = (raw) => {
+                  const v = raw.trim().replace(/,/g, ' ').replace(/\s+/g, ' ');
+                  if (v && !selected.some((x) => x.toLowerCase() === v.toLowerCase())) save([...selected, v]);
+                  setServiceInput('');
+                };
+                const q = serviceInput.trim().toLowerCase();
+                const matches = SERVICES.filter(
+                  (sv) => !selected.includes(sv) && (!q || sv.toLowerCase().includes(q))
+                ).slice(0, q ? 10 : 8);
+                const exact = SERVICES.some((sv) => sv.toLowerCase() === q) || selected.some((x) => x.toLowerCase() === q);
+                return (
+                  <>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={serviceInput}
+                        onChange={(e) => {
+                          setServiceInput(e.target.value);
+                          setShowServiceSuggestions(true);
+                        }}
+                        onFocus={() => setShowServiceSuggestions(true)}
+                        onBlur={() => setTimeout(() => setShowServiceSuggestions(false), 150)}
+                        onKeyDown={(e) => {
+                          if ((e.key === 'Enter' || e.key === ',') && serviceInput.trim()) {
+                            e.preventDefault();
+                            add(matches.length && !exact && q ? matches[0] : serviceInput);
+                          } else if (e.key === 'Backspace' && !serviceInput && selected.length) {
+                            save(selected.slice(0, -1));
+                          }
+                        }}
+                        className="block w-full sm:text-sm border-gray-200 rounded-md py-3 px-3 border focus:ring-[#34C759] focus:border-[#34C759] text-gray-900 placeholder-gray-400"
+                        placeholder={selected.length ? 'Add another service…' : 'Search services, e.g. UI/UX Design'}
+                        autoComplete="off"
+                      />
+                      {showServiceSuggestions && (matches.length > 0 || (q && !exact)) && (
+                        <ul className="absolute z-10 mt-1 w-full bg-white shadow-lg max-h-60 rounded-md py-1 overflow-auto border border-gray-200 sm:text-sm">
+                          {!q && (
+                            <li className="px-3 pt-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                              Popular services
+                            </li>
+                          )}
+                          {matches.map((sv) => (
+                            <li
+                              key={sv}
+                              className="cursor-pointer select-none py-2 px-3 hover:bg-[#34C759] hover:text-white text-gray-900"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                add(sv);
+                              }}
+                            >
+                              {sv}
+                            </li>
+                          ))}
+                          {q && !exact && (
+                            <li
+                              className="cursor-pointer select-none py-2 px-3 hover:bg-[#34C759] hover:text-white text-gray-700 border-t border-gray-100"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                add(serviceInput);
+                              }}
+                            >
+                              + Add &ldquo;{serviceInput.trim()}&rdquo;
+                            </li>
+                          )}
+                        </ul>
+                      )}
+                    </div>
+                    {selected.length > 0 && (
+                      <div className="flex flex-wrap gap-2 mt-4">
+                        {selected.map((sv) => (
+                          <span
+                            key={sv}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#F1F3F5] text-gray-700 text-xs font-bold rounded-full"
+                          >
+                            {sv}
+                            <button
+                              type="button"
+                              aria-label={`Remove ${sv}`}
+                              onClick={() => save(selected.filter((x) => x !== sv))}
+                              className="hover:text-[#34C759] transition-colors focus:outline-none flex items-center justify-center bg-gray-200 hover:bg-green-100 rounded-full p-0.5"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-2">Preferred Project Type</label>
@@ -835,7 +931,7 @@ export default function Onboarding() {
           <div className="space-y-6">
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Hourly Rate ($)</label>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">Hourly Rate (₹)</label>
                 <input
                   type="number"
                   value={formData.hourly_rate}
@@ -845,7 +941,7 @@ export default function Onboarding() {
                 />
               </div>
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">Min. Budget ($)</label>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">Min. Budget (₹)</label>
                 <input
                   type="number"
                   value={formData.min_budget}
@@ -1046,7 +1142,10 @@ export default function Onboarding() {
                       <li
                         key={place.place_id}
                         className="flex items-start gap-2.5 cursor-pointer select-none py-2 px-3 hover:bg-green-50"
-                        onMouseDown={() => selectLocation(place.display_name, place.country)}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          selectLocation(place.display_name, place.country);
+                        }}
                       >
                         <MapPin className="h-4 w-4 mt-0.5 shrink-0 text-gray-400" />
                         <span className="min-w-0">

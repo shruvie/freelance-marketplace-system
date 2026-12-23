@@ -1,7 +1,7 @@
 'use client';
 import { SkeletonRegion, CardListSkeleton } from '@/components/Skeleton';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   MapPin,
@@ -26,6 +26,7 @@ import { useSearchParams } from 'next/navigation';
 import toast from 'react-hot-toast';
 import ProjectCard from '@/components/ProjectCard';
 import ClientIdentityBlock, { formatProjectBudget } from '@/components/ClientIdentityBlock';
+import EligibilityNotice, { useEligibility } from '@/components/EligibilityNotice';
 
 const EASE_OUT_EXPO = [0.22, 1, 0.36, 1];
 
@@ -49,6 +50,19 @@ function FindProjectsContent() {
   const [proposalDelivery, setProposalDelivery] = useState('1 to 2 weeks');
   const [proposalCover, setProposalCover] = useState('');
   const [proposalSending, setProposalSending] = useState(false);
+
+  // A refused submission (server-side suitability check) replaces the preview result,
+  // so the requirements box always shows what the server said was missing.
+  const [refusal, setRefusal] = useState(null);
+  const [flashRequirements, setFlashRequirements] = useState(false);
+  const requirementsRef = useRef(null);
+  const showRequirements = () => {
+    setFlashRequirements(true);
+    requestAnimationFrame(() =>
+      requirementsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    );
+    setTimeout(() => setFlashRequirements(false), 1600);
+  };
 
   // Report modal state inside drawer
   const [isReporting, setIsReporting] = useState(false);
@@ -218,6 +232,10 @@ function FindProjectsContent() {
   };
 
   const handleOpenProposalForm = (project) => {
+    if (notEligible) {
+      showRequirements();
+      return;
+    }
     setProposalSuccess(false);
     setIsReporting(false);
     setProposalBid(project.budget ? String(project.budget) : '400');
@@ -267,6 +285,11 @@ function FindProjectsContent() {
           : null
       );
     } catch (err) {
+      if (err.suitability) {
+        setRefusal({ projectId: selectedProject.id, result: err.suitability });
+        showRequirements();
+        return;
+      }
       toast.error(err.message || 'Failed to submit proposal');
     } finally {
       setProposalSending(false);
@@ -310,18 +333,27 @@ function FindProjectsContent() {
   };
 
   const selectedBudget = selectedProject ? formatProjectBudget(selectedProject) : null;
+  const alreadyApplied = Boolean(selectedProject && submittedProjectIds.includes(selectedProject.id));
+  const eligibility = useEligibility(selectedProject?.id, Boolean(selectedProject) && !alreadyApplied);
+  const shownEligibility =
+    refusal && selectedProject && refusal.projectId === selectedProject.id
+      ? { status: 'done', result: refusal.result, eligible: false }
+      : eligibility;
+  const notEligible = shownEligibility.eligible === false;
+  const mandatorySet = new Set((selectedProject?.mandatorySkills || []).map((s) => s.toLowerCase()));
   const selectedClient = selectedProject?.client || {};
 
   return (
     <>
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
         {/* Left Column: Property Filter */}
-        <div className="lg:col-span-3">
+        {/* Sticky on the column itself: the column is only as tall as the card, so a sticky card inside it never sticks. */}
+        <div className="lg:col-span-3 lg:sticky lg:top-[92px] lg:self-start">
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, ease: EASE_OUT_EXPO }}
-            className="bg-white border border-gray-200/80 rounded-2xl p-6 sticky top-[92px]"
+            className="bg-white border border-gray-200/80 rounded-2xl p-6"
           >
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-2">
@@ -393,7 +425,7 @@ function FindProjectsContent() {
             {/* Price Range */}
             <div>
               <label className="block text-[13px] font-medium text-gray-500 mb-2">
-                Budget range ($)
+                Budget range (₹)
               </label>
               <div className="flex items-center gap-3">
                 <input
@@ -547,13 +579,6 @@ function FindProjectsContent() {
                   <ClientIdentityBlock project={selectedProject} compact />
 
                   <div className="flex items-center gap-1 shrink-0">
-                    <Link
-                      href={`/projects/${selectedProject.id}`}
-                      className="p-2 text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-full transition-colors"
-                      title="Open Full Details Page"
-                    >
-                      <ArrowUpRight className="w-5 h-5" />
-                    </Link>
                     <motion.button
                       whileTap={{ scale: 0.92 }}
                       onClick={() => setIsReporting((v) => !v)}
@@ -603,7 +628,7 @@ function FindProjectsContent() {
                       isSubmittingProposal || proposalSuccess ? 'hidden md:flex' : 'flex'
                     }`}
                   >
-                    <div className="flex-1 overflow-y-auto p-6 sm:p-8 space-y-7">
+                    <div className="flex-1 overflow-y-auto no-scrollbar p-6 sm:p-8 space-y-7">
                       {/* Optional Report Form */}
                       <AnimatePresence>
                         {isReporting && (
@@ -720,13 +745,29 @@ function FindProjectsContent() {
                             {selectedProject.skills.map((skill) => (
                               <span
                                 key={skill}
-                                className="px-3.5 py-1.5 bg-[#F5F7F8] text-gray-700 text-xs font-medium rounded-full"
+                                className={`px-3.5 py-1.5 text-xs font-medium rounded-full ${
+                                  mandatorySet.has(skill.toLowerCase())
+                                    ? 'bg-emerald-50 text-emerald-800'
+                                    : 'bg-[#F5F7F8] text-gray-700'
+                                }`}
                               >
                                 {skill}
+                                {mandatorySet.has(skill.toLowerCase()) && ' · Mandatory'}
                               </span>
                             ))}
                           </div>
                         </div>
+                      )}
+
+                      {!alreadyApplied && (
+                      <div
+                        ref={requirementsRef}
+                        className={`rounded-xl transition-shadow duration-300 ${
+                          flashRequirements ? 'ring-2 ring-amber-400 ring-offset-2' : ''
+                        }`}
+                      >
+                        <EligibilityNotice eligibility={shownEligibility} />
+                      </div>
                       )}
 
                       {/* Attachments (when present) */}
@@ -810,7 +851,7 @@ function FindProjectsContent() {
                               ? ` • ${selectedClient.hiresCount} hires`
                               : ''}
                             {selectedClient.totalSpent
-                              ? ` • $${Number(selectedClient.totalSpent).toLocaleString()} spent`
+                              ? ` • ₹${Number(selectedClient.totalSpent).toLocaleString()} spent`
                               : ''}
                             {selectedClient.memberSince
                               ? ` • Member since ${selectedClient.memberSince}`
@@ -826,11 +867,14 @@ function FindProjectsContent() {
                         whileTap={{ scale: 0.98 }}
                         onClick={() => handleOpenProposalForm(selectedProject)}
                         disabled={
-                          submittedProjectIds.includes(selectedProject.id) && proposalSuccess
+                          (submittedProjectIds.includes(selectedProject.id) && proposalSuccess) ||
+                          (!alreadyApplied && notEligible)
                         }
                         className={`flex-1 py-3 px-6 font-medium rounded-xl text-sm transition-colors text-center cursor-pointer ${
                           submittedProjectIds.includes(selectedProject.id)
                             ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            : notEligible
+                            ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
                             : isSubmittingProposal
                             ? 'bg-emerald-700 text-white'
                             : 'bg-emerald-600 hover:bg-emerald-700 text-white'
@@ -838,6 +882,8 @@ function FindProjectsContent() {
                       >
                         {submittedProjectIds.includes(selectedProject.id)
                           ? 'Proposal Submitted ✓'
+                          : notEligible
+                          ? 'Requirements not met'
                           : isSubmittingProposal
                           ? 'Editing Proposal →'
                           : 'Apply Now & Submit Proposal'}
@@ -955,7 +1001,7 @@ function FindProjectsContent() {
                               >
                                 <div className="flex items-center justify-between text-xs">
                                   <span className="text-gray-400 font-medium">Proposed Bid</span>
-                                  <span className="text-gray-900 font-medium">${proposalBid}</span>
+                                  <span className="text-gray-900 font-medium">₹{proposalBid}</span>
                                 </div>
                                 <div className="flex items-center justify-between text-xs">
                                   <span className="text-gray-400 font-medium">Delivery</span>
@@ -1025,10 +1071,10 @@ function FindProjectsContent() {
                                 onSubmit={handleSubmitProposal}
                                 className="flex-1 flex flex-col overflow-hidden"
                               >
-                                <div className="flex-1 overflow-y-auto p-6 space-y-5">
+                                <div className="flex-1 overflow-y-auto no-scrollbar p-6 space-y-5">
                                   <div>
                                     <label className="block text-xs font-medium text-gray-600 mb-1.5">
-                                      Your Proposed Price ($)
+                                      Your Proposed Price (₹)
                                     </label>
                                     <input
                                       type="number"
@@ -1064,7 +1110,7 @@ function FindProjectsContent() {
                                       required
                                       value={proposalCover}
                                       onChange={(e) => setProposalCover(e.target.value)}
-                                      className="w-full bg-white border border-gray-200/80 rounded-xl p-3.5 text-sm font-medium text-gray-800 focus:outline-none focus:border-emerald-500 leading-relaxed transition-colors"
+                                      className="w-full bg-white border border-gray-200/80 rounded-xl p-3.5 text-sm font-medium text-gray-800 focus:outline-none focus:border-emerald-500 leading-relaxed transition-colors no-scrollbar resize-none"
                                       placeholder="Describe your technical approach, relevant past work, and how you will tackle the deliverables..."
                                     />
                                   </div>

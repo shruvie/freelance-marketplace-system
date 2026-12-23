@@ -44,7 +44,7 @@ export default function ClientPaymentsPage() {
             <CreditCard className="w-4 h-4 text-emerald-600" />
           </div>
           <p className="text-[24px] font-medium text-gray-900">
-            ${Number(stats.totalSpent || 0).toLocaleString()}
+            ₹{Number(stats.totalSpent || 0).toLocaleString()}
           </p>
         </div>
 
@@ -54,7 +54,7 @@ export default function ClientPaymentsPage() {
             <Clock className="w-4 h-4 text-amber-600" />
           </div>
           <p className="text-[24px] font-medium text-gray-900">
-            ${Number(stats.pendingEscrow || 0).toLocaleString()}
+            ₹{Number(stats.pendingEscrow || 0).toLocaleString()}
           </p>
         </div>
 
@@ -101,7 +101,7 @@ export default function ClientPaymentsPage() {
                     <td className="py-3.5 pr-4 text-gray-700">{pay.freelancerName}</td>
                     <td className="py-3.5 pr-4 capitalize text-gray-500">{pay.provider}</td>
                     <td className="py-3.5 pr-4 font-medium text-gray-900">
-                      ${pay.amount.toLocaleString()} {pay.currency}
+                      ₹{pay.amount.toLocaleString()} {pay.currency}
                     </td>
                     <td className="py-3.5 pr-4">
                       <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11.5px] font-medium capitalize">

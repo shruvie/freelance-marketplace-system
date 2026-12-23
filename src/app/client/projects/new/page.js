@@ -7,6 +7,7 @@ import { X, Plus, ChevronDown, Search, MapPin, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '@/lib/api';
 import { SKILL_KEYWORDS } from '@/lib/talentKeywords';
+import { minYearsForLevel } from '@/lib/suitability';
 
 const CATEGORIES = [
   'Full-Stack Web',
@@ -95,6 +96,7 @@ export default function NewProjectPage() {
     location: '',
     category: 'AI / ML Engineering',
     skills: [],
+    mandatorySkills: [],
     description: '',
     hiringMultiple: false,
     estimatedDuration: '1 to 3 months',
@@ -131,11 +133,22 @@ export default function NewProjectPage() {
     const cleaned = (raw ?? skillInput).trim();
     if (!cleaned) return;
     if (!form.skills.some((s) => s.toLowerCase() === cleaned.toLowerCase())) {
-      set({ skills: [...form.skills, cleaned] });
+      // New skills start as mandatory; the client can click one to make it optional.
+      set({ skills: [...form.skills, cleaned], mandatorySkills: [...form.mandatorySkills, cleaned] });
     }
     setSkillInput('');
   };
-  const removeSkill = (skill) => set({ skills: form.skills.filter((s) => s !== skill) });
+  const removeSkill = (skill) =>
+    set({
+      skills: form.skills.filter((s) => s !== skill),
+      mandatorySkills: form.mandatorySkills.filter((s) => s !== skill),
+    });
+  const toggleMandatory = (skill) =>
+    set({
+      mandatorySkills: form.mandatorySkills.includes(skill)
+        ? form.mandatorySkills.filter((s) => s !== skill)
+        : [...form.mandatorySkills, skill],
+    });
 
   const words = countWords(form.description);
 
@@ -179,6 +192,7 @@ export default function NewProjectPage() {
         experience_level: form.experienceLevel,
         estimated_duration: form.estimatedDuration,
         skills: form.skills,
+        mandatory_skills: form.mandatorySkills,
         is_company_confidential: !form.showClientDetails,
       });
       toast.success('Project posted!');
@@ -295,12 +309,25 @@ export default function NewProjectPage() {
               </div>
               {form.skills.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 mt-2.5">
-                  {form.skills.map((skill) => (
+                  {form.skills.map((skill) => {
+                    const mandatory = form.mandatorySkills.includes(skill);
+                    return (
                     <span
                       key={skill}
-                      className="inline-flex items-center gap-1 pl-2.5 pr-1.5 h-7 rounded bg-gray-100 text-gray-800 text-[12.5px] font-medium"
+                      className={`inline-flex items-center gap-1 pl-1.5 pr-1.5 h-7 rounded text-[12.5px] font-medium ${
+                        mandatory ? 'bg-emerald-50 text-emerald-800' : 'bg-gray-100 text-gray-800'
+                      }`}
                     >
-                      {skill}
+                      <button
+                        type="button"
+                        onClick={() => toggleMandatory(skill)}
+                        aria-pressed={mandatory}
+                        title={mandatory ? 'Mandatory: click to make optional' : 'Click to mark as mandatory'}
+                        className="inline-flex items-center gap-1 pl-1"
+                      >
+                        {mandatory && <Check className="w-3 h-3 text-emerald-600" strokeWidth={3} />}
+                        {skill}
+                      </button>
                       <button
                         type="button"
                         onClick={() => removeSkill(skill)}
@@ -310,8 +337,15 @@ export default function NewProjectPage() {
                         <X className="w-3 h-3" />
                       </button>
                     </span>
-                  ))}
+                    );
+                  })}
                 </div>
+              )}
+              {form.skills.length > 0 && (
+                <p className="mt-2 text-[12px] text-gray-500">
+                  Skills are mandatory by default; click one to make it optional. Only freelancers who list every mandatory skill can apply
+                  {form.mandatorySkills.length ? ` (${form.mandatorySkills.length} mandatory)` : ''}.
+                </p>
               )}
             </Field>
           </div>
@@ -386,6 +420,11 @@ export default function NewProjectPage() {
                   );
                 })}
               </div>
+              <p className="mt-2 text-[12px] text-gray-500">
+                {minYearsForLevel(form.experienceLevel) > 0
+                  ? `Freelancers need ${minYearsForLevel(form.experienceLevel)}+ years of experience on their profile to apply.`
+                  : 'Open to freelancers at any experience level.'}
+              </p>
             </Field>
           </div>
         </section>
@@ -423,7 +462,7 @@ export default function NewProjectPage() {
                   value={form.budget}
                   onChange={(e) => set({ budget: e.target.value })}
                   placeholder="3,500"
-                  suffix="USD"
+                  suffix="INR"
                 />
               </Field>
             ) : (
@@ -513,7 +552,7 @@ export default function NewProjectPage() {
               </div>
               <div>
                 <p className="text-[13px] font-medium text-gray-900">
-                  ${Number(stats.totalSpent || 0).toLocaleString()} total spent
+                  ₹{Number(stats.totalSpent || 0).toLocaleString()} total spent
                 </p>
                 <p className="text-[11.5px] text-gray-400">
                   {stats.totalProjects || 0} {stats.totalProjects === 1 ? 'job' : 'jobs'} posted

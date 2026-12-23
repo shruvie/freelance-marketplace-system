@@ -27,6 +27,19 @@ body {
   display: none;
 }
 
+/* Scrollbars are hidden everywhere (page, drawers, lists, text areas); content still
+   scrolls with the wheel, trackpad, touch and keyboard. */
+html,
+body,
+* {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+}
+
 /* ------------------------------------------------------------------
    Loading wireframes: off-white blocks with a soft moving sheen.
    background-attachment: fixed makes every block share one sweep, so a
